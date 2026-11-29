@@ -64,7 +64,32 @@ impl EcmascriptEmitOptions {
         &DEFAULT
     }
 
-    /// Look up `EcmascriptEmitOptions` from a chunking context's emit options,
+    pub(crate) async fn for_chunking_context(
+        chunking_context: Vc<Box<dyn ChunkingContext>>,
+    ) -> Result<Option<Vc<Self>>> {
+        let Some(options) = find_emit_option::<Self>(chunking_context.emit_options()).await? else {
+            return Ok(None);
+        };
+        let compresses_with_arrows = options
+            .await?
+            .swc_minify_options
+            .as_ref()
+            .and_then(|options| options.compress.as_ref())
+            .is_some_and(|compress| compress.arrows);
+        // SWC can introduce arrow functions when compressing code already lowered to ES5.
+        if compresses_with_arrows
+            && !*chunking_context
+                .environment()
+                .runtime_versions()
+                .supports_arrow_functions()
+                .await?
+        {
+            return Ok(Some(without_compression_arrows(options)));
+        }
+        Ok(Some(options))
+    }
+
+    /// Look up target-compatible `EcmascriptEmitOptions` from a chunking context's emit options,
     /// falling back to a static default (no minification, indent enabled, comments enabled).
     ///
     /// Returns an `impl Deref<Target = EcmascriptEmitOptions>` — either a `ReadRef` from the
@@ -72,9 +97,7 @@ impl EcmascriptEmitOptions {
     pub async fn get_or_default(
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<impl Deref<Target = EcmascriptEmitOptions>> {
-        let opts =
-            find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options()).await?;
-        Ok(match opts {
+        Ok(match Self::for_chunking_context(chunking_context).await? {
             Some(vc) => Either::Left(vc.await?),
             None => Either::Right(&DEFAULT),
         })
@@ -85,11 +108,9 @@ impl EcmascriptEmitOptions {
     pub async fn get_vc_or_default(
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<Vc<EcmascriptEmitOptions>> {
-        Ok(
-            find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options())
-                .await?
-                .unwrap_or_else(|| EcmascriptEmitOptions::default().cell()),
-        )
+        Ok(Self::for_chunking_context(chunking_context)
+            .await?
+            .unwrap_or_else(|| EcmascriptEmitOptions::default().cell()))
     }
 
     /// A hash of all options, stable across runs and platforms.
@@ -101,6 +122,21 @@ impl EcmascriptEmitOptions {
         self.hash(&mut hasher);
         hasher.finish()
     }
+}
+
+#[turbo_tasks::function]
+async fn without_compression_arrows(
+    options: Vc<EcmascriptEmitOptions>,
+) -> Result<Vc<EcmascriptEmitOptions>> {
+    let mut options = options.owned().await?;
+    if let Some(compress) = options
+        .swc_minify_options
+        .as_mut()
+        .and_then(|options| options.compress.as_mut())
+    {
+        compress.arrows = false;
+    }
+    Ok(options.cell())
 }
 
 /// Adapts [`Xxh3Hash64Hasher`] to [`std::hash::Hasher`] so that types implementing

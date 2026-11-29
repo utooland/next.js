@@ -2,8 +2,8 @@ module.exports=["[project]/turbopack/crates/turbopack-tests/tests/snapshot/basic
 
 __turbopack_context__.v((parentImport) => {
     return Promise.all([
-  "output/1jsg_tests_snapshot_basic_cycle-shared-chunk_input_entry-a_1--176l8xsw-8.js",
-  "output/0_9x_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_0kgxt8bqr5kmp._.js"
+  "output/bf321_tests_snapshot_basic_cycle-shared-chunk_input_entry-a_1e2yksiwfrhge.js",
+  "output/780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1mum5bufmttii.js"
 ].map((chunk) => __turbopack_context__.l(chunk))).then(() => {
         return parentImport("[project]/turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/input/entry-a.js [test] (ecmascript)");
     });
@@ -12,8 +12,8 @@ __turbopack_context__.v((parentImport) => {
 
 __turbopack_context__.v((parentImport) => {
     return Promise.all([
-  "output/1jsg_tests_snapshot_basic_cycle-shared-chunk_input_entry-b_1b59m_vh39kd_.js",
-  "output/0_9x_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_0kgxt8bqr5kmp._.js"
+  "output/bf321_tests_snapshot_basic_cycle-shared-chunk_input_entry-b_15gxo7f7toew2.js",
+  "output/780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1mum5bufmttii.js"
 ].map((chunk) => __turbopack_context__.l(chunk))).then(() => {
         return parentImport("[project]/turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/input/entry-b.js [test] (ecmascript)");
     });
@@ -27,4 +27,4 @@ __turbopack_context__.A("[project]/turbopack/crates/turbopack-tests/tests/snapsh
 __turbopack_context__.A("[project]/turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/input/entry-b.js [test] (ecmascript, async loader)").then(({ b })=>console.log(b()));
 })];
 
-//# sourceMappingURL=0_9x_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_042p8wtd7fynl._.js.map
+//# sourceMappingURL=780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1ey0gdefrn1zs.js.map

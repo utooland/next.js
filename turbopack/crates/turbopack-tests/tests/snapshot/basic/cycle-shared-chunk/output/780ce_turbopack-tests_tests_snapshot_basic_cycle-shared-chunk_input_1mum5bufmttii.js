@@ -78,4 +78,4 @@ function ringC(depth) {
 }
 })];})()
 
-//# sourceMappingURL=0_9x_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_0kgxt8bqr5kmp._.js.map
+//# sourceMappingURL=780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1mum5bufmttii.js.map

@@ -4,9 +4,7 @@ use anyhow::Result;
 use either::Either;
 use turbo_tasks::{ReadRef, ResolvedVc, TryJoinIterExt, Vc};
 use turbopack_core::{
-    chunk::{
-        ChunkItem, ChunkItems, ChunkingContext, batch_info, chunking_context::find_emit_option,
-    },
+    chunk::{ChunkItem, ChunkItems, ChunkingContext, batch_info},
     code_builder::Code,
 };
 
@@ -42,8 +40,7 @@ impl ChunkMinification {
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<Self> {
         // Without `EcmascriptEmitOptions` the default applies, which doesn't minify.
-        let Some(options) =
-            find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options()).await?
+        let Some(options) = EcmascriptEmitOptions::for_chunking_context(chunking_context).await?
         else {
             return Ok(ChunkMinification::None);
         };

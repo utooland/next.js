@@ -1135,7 +1135,7 @@ impl InvalidExport {
 #[turbo_tasks::value_impl]
 impl Issue for InvalidExport {
     fn severity(&self) -> IssueSeverity {
-        IssueSeverity::Error
+        IssueSeverity::Warning
     }
 
     async fn title(&self) -> Result<StyledString> {

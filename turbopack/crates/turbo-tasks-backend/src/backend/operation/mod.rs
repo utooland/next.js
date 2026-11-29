@@ -19,6 +19,7 @@ use parking_lot::RwLockReadGuard;
 use tracing::info_span;
 #[cfg(feature = "trace_prepare_tasks")]
 use tracing::trace_span;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_persistence::CacheFileUnreadable;
 use turbo_tasks::{
     CellId, CellKey, DynTaskInputs, FxIndexMap, RawVc, SharedReference, TaskExecutionReason,
@@ -667,15 +668,15 @@ impl<'e> ExecuteContext<'e> {
                             // Batch failure: distribute the error to each affected task, replacing
                             // any result stored before the failure.
                             let msg = format!("{e:?}");
+                            #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
                             let unreadable_file =
-                                CacheFileUnreadable::find(&e).map(|u| u.file_name().to_string());
+                                CacheFileUnreadable::find(&e).map(CacheFileUnreadable::file_name);
+                            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                            let unreadable_file = None;
                             for &idx in indices {
-                                *tasks[idx].restore_result_mut(category) =
-                                    OnceLock::from(Err(batch_restore_error(
-                                        category.into(),
-                                        &msg,
-                                        unreadable_file.as_deref(),
-                                    )));
+                                *tasks[idx].restore_result_mut(category) = OnceLock::from(Err(
+                                    batch_restore_error(category.into(), &msg, unreadable_file),
+                                ));
                             }
                         }
                     }
@@ -862,6 +863,7 @@ impl<'e> ExecuteContext<'e> {
         if !restore_errors.is_empty() {
             // A database file that can't be read is reported on its own (it explains all of the
             // failures that it caused).
+            #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
             if let Some(index) = restore_errors
                 .iter()
                 .position(|(_, _, e)| CacheFileUnreadable::find(e).is_some())
@@ -883,7 +885,7 @@ impl<'e> ExecuteContext<'e> {
 
 /// The error of one task whose batch restore of `category` failed with an error formatted as
 /// `msg`. `anyhow::Error` isn't `Clone`, so each task of the batch gets its own copy of the
-/// message. It's marked again as [`CacheFileUnreadable`] if the batch failed because the database
+/// message. On targets with a persistent cache, its unreadable file marker is preserved if the
 /// file `unreadable_file` couldn't be read, so that the restore panic still reports that.
 fn batch_restore_error(
     category: TaskDataCategory,
@@ -891,10 +893,13 @@ fn batch_restore_error(
     unreadable_file: Option<&str>,
 ) -> anyhow::Error {
     let error = anyhow::anyhow!("Batch {} restore failed: {msg}", category_name(category));
-    match unreadable_file {
-        Some(file_name) => anyhow::Error::new(CacheFileUnreadable::new(file_name, error)),
-        None => error,
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    if let Some(file_name) = unreadable_file {
+        return anyhow::Error::new(CacheFileUnreadable::new(file_name, error));
     }
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    let _ = unreadable_file;
+    error
 }
 
 /// A label for `category` in restore error messages.
@@ -3489,7 +3494,7 @@ mod cell_data_tracking_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
 mod unreadable_cache_tests {
     use std::io::{Read, Seek, SeekFrom, Write};
 

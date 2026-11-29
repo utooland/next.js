@@ -23,7 +23,7 @@ use crate::{
         EcmascriptChunkItemContent, EcmascriptChunkItemOptions, EcmascriptChunkPlaceable,
         EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
     },
-    runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD},
+    runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
     utils::{StringifyJs, StringifyModuleId},
 };
 
@@ -179,25 +179,56 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
         _async_module_info: Option<Vc<AsyncModuleInfo>>,
         estimated: bool,
     ) -> Result<Vc<EcmascriptChunkItemContent>> {
+        let supports_arrow_functions = *chunking_context
+            .environment()
+            .runtime_versions()
+            .supports_arrow_functions()
+            .await?;
         let options = EcmascriptChunkItemOptions {
-            supports_arrow_functions: *chunking_context
-                .environment()
-                .runtime_versions()
-                .supports_arrow_functions()
-                .await?,
+            supports_arrow_functions,
             ..Default::default()
+        };
+        let hot_module_replacement = *chunking_context.is_hot_module_replacement_enabled().await?;
+        let accept_loader_update = |code: String| {
+            if hot_module_replacement {
+                // Only the generated chunk URLs changed. The runtime looks up this loader by
+                // module ID on every import and tracks the imported module's original parent.
+                format!("{TURBOPACK_MODULE}.hot.accept();\n{code}")
+            } else {
+                code
+            }
+        };
+        let parent_import_function = if supports_arrow_functions {
+            "(parentImport) => {"
+        } else {
+            "function(parentImport) {"
+        };
+        let no_args_function = if supports_arrow_functions {
+            "() => {"
+        } else {
+            "function() {"
+        };
+        let empty_function = if supports_arrow_functions {
+            "() => {}"
+        } else {
+            "function() {}"
+        };
+        let load_chunk_function = if supports_arrow_functions {
+            format!("(chunk) => {TURBOPACK_LOAD}(chunk)")
+        } else {
+            format!("function(chunk) {{ return {TURBOPACK_LOAD}(chunk); }}")
         };
 
         if estimated {
             let code = formatdoc! {
                 r#"
-                    {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                        return Promise.all([].map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{}});
+                    {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                        return Promise.all([].map({load_chunk_function})).then({empty_function});
                     }});
                 "#,
             };
             return Ok(EcmascriptChunkItemContent {
-                inner_code: code.into(),
+                inner_code: accept_loader_update(code).into(),
                 options,
                 ..Default::default()
             }
@@ -226,8 +257,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (Some(id), true) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.resolve().then(() => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.resolve().then({no_args_function}
                                 return parentImport({id});
                             }});
                         }});
@@ -238,8 +269,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (Some(id), false) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.all({chunks:#}.map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.all({chunks:#}.map({load_chunk_function})).then({no_args_function}
                                 return parentImport({id});
                             }});
                         }});
@@ -251,7 +282,7 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (None, true) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
                             return Promise.resolve();
                         }});
                     "#,
@@ -260,8 +291,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (None, false) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.all({chunks:#}.map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{}});
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.all({chunks:#}.map({load_chunk_function})).then({empty_function});
                         }});
                     "#,
                     chunks = StringifyJs(&chunks_data),
@@ -270,7 +301,7 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
         };
 
         Ok(EcmascriptChunkItemContent {
-            inner_code: code.into(),
+            inner_code: accept_loader_update(code).into(),
             options,
             ..Default::default()
         }

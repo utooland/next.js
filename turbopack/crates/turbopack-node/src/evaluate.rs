@@ -35,6 +35,10 @@ use turbopack_core::{
     virtual_source::VirtualSource,
 };
 
+#[cfg(all(feature = "process_pool", not(feature = "worker_pool")))]
+use crate::process_pool::ChildProcessPool;
+#[cfg(feature = "worker_pool")]
+use crate::worker_pool::WorkerThreadPool;
 use crate::{
     AssetsForSourceMapping,
     backend::{CreatePoolOptions, NodeBackend},
@@ -71,6 +75,10 @@ pub enum EvaluateArg {
     /// This is converted when the evaluation runs, and the converted arguments aren't persisted, so
     /// that machine-specific system paths aren't stored in the persistent cache.
     Path(FileSystemPath),
+    /// Prefer an absolute system path for transforms such as PostCSS. Virtual paths on the
+    /// same filesystem fall back to a cwd-relative path; unrelated virtual paths are empty.
+    /// Conversion is deferred until evaluation so system paths do not enter task inputs.
+    AbsolutePath(FileSystemPath),
     /// The content of `source`, passed as described by `encoding`. When the source doesn't exist,
     /// the evaluation doesn't run and returns `None`.
     SourceContent {
@@ -106,6 +114,16 @@ impl EvaluateArg {
                     }
                 }
             }
+            Self::AbsolutePath(path) => {
+                let path = if let Some(path) = to_sys_path(path.clone()).await? {
+                    path.to_string_lossy().into_owned()
+                } else {
+                    cwd.get_relative_path_to(path)
+                        .map(|path| path.into_owned())
+                        .unwrap_or_default()
+                };
+                JsonValue::String(path)
+            }
             Self::Path(path) => {
                 let path = if let Some(relative) = cwd.get_relative_path_to(path) {
                     // prefer to give the loader a relative path if we can, to reduce the risk of
@@ -131,7 +149,8 @@ impl EvaluateArg {
 
 /// The arguments of an evaluation, converted to JSON.
 ///
-/// Not persisted: [`EvaluateArg::Path`] can convert to a machine-specific system path.
+/// Not persisted: [`EvaluateArg::Path`] and [`EvaluateArg::AbsolutePath`] can convert to
+/// machine-specific system paths.
 #[turbo_tasks::value(shared, serialization = "skip")]
 enum EvaluatedArgs {
     Args(#[turbo_tasks(unsafe_ignore)] Vec<JsonValue>),
@@ -400,7 +419,13 @@ pub(crate) async fn get_evaluate_pool(
             assets_for_source_mapping,
             assets_root: output_root.clone(),
             project_dir: chunking_context.root_path().owned().await?,
-            concurrency: available_parallelism().map_or(1, |v| v.get()),
+            concurrency: if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+                //TODO: Enable concurrency may cause OPFS error, which can't resolve files under
+                // .turbopack/
+                1
+            } else {
+                available_parallelism().map_or(1, |v| v.get())
+            },
             debug,
         })
         .await?;
@@ -638,7 +663,7 @@ pub async fn get_evaluate_entries(
     let runtime_asset = asset_context
         .process(
             Vc::upcast(FileSource::new(
-                embed_file_path(runtime_module_path).owned().await?,
+                embed_file_path(runtime_module_path.clone()).owned().await?,
             )),
             ReferenceType::Internal(InnerAssets::empty().to_resolved().await?),
         )
@@ -704,7 +729,16 @@ pub async fn get_evaluate_entries(
             .copied()
             .chain(iter::once(ResolvedVc::try_downcast(entry_module).unwrap()))
             .collect(),
-        main_entry_ident: module_asset.ident().to_resolved().await?,
+        // Evaluation pools can share an output directory. Each backend needs its own
+        // entrypoint so that a worker cannot start with a child process bootstrap.
+        main_entry_ident: module_asset
+            .ident()
+            .owned()
+            .await?
+            .with_modifier(runtime_module_path)
+            .into_vc()
+            .to_resolved()
+            .await?,
     }
     .cell())
 }
@@ -1034,5 +1068,27 @@ impl Issue for NodeJsConnectIssue {
         rcstr!(
             "https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopackPluginRuntimeStrategy"
         )
+    }
+}
+
+pub fn scale_down() {
+    #[cfg(all(feature = "process_pool", not(feature = "worker_pool")))]
+    {
+        ChildProcessPool::scale_down();
+    }
+    #[cfg(feature = "worker_pool")]
+    {
+        WorkerThreadPool::scale_down();
+    }
+}
+
+pub fn scale_zero() {
+    #[cfg(all(feature = "process_pool", not(feature = "worker_pool")))]
+    {
+        ChildProcessPool::scale_zero();
+    }
+    #[cfg(feature = "worker_pool")]
+    {
+        WorkerThreadPool::scale_zero();
     }
 }
