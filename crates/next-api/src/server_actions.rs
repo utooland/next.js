@@ -39,8 +39,9 @@ use turbopack_core::{
     chunk::{
         ChunkGroupResult, ChunkItem, ChunkItemExt, ChunkableModule, ChunkingConfigs,
         ChunkingContext, EmitOptions, EntryChunkGroupResult, EvaluatableAsset, HmrChunkListSource,
-        ModuleId, SourceMapSourceType, UnusedReferences, UrlBehavior, WorkerConfigurationOptions,
-        availability_info::AvailabilityInfo, chunk_id_strategy::ModuleIdStrategy,
+        ModuleId, NamedAsyncGroup, SourceMapSourceType, UnusedReferences, UrlBehavior,
+        WorkerConfigurationOptions, availability_info::AvailabilityInfo,
+        chunk_id_strategy::ModuleIdStrategy,
     },
     context::AssetContext,
     environment::{ChunkLoading, Environment},
@@ -1370,6 +1371,7 @@ impl ChunkingContext for UseCacheContentHashChunkingContext {
         _module: Vc<Box<dyn ChunkableModule>>,
         _module_graph: Vc<ModuleGraph>,
         _availability_info: AvailabilityInfo,
+        _group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         bail!("async_loader_chunk_item should not be called in UseCacheContentHashChunkingContext")
     }
@@ -1386,8 +1388,9 @@ impl ChunkingContext for UseCacheContentHashChunkingContext {
     async fn async_loader_chunk_item_ident(
         &self,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Vc<AssetIdent> {
-        self.inner.async_loader_chunk_item_ident(module)
+        self.inner.async_loader_chunk_item_ident(module, group)
     }
 
     #[turbo_tasks::function]

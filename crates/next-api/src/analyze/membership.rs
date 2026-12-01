@@ -17,9 +17,8 @@ use turbopack_core::{
 };
 use turbopack_css::chunk::CssChunk;
 use turbopack_ecmascript::{
-    async_chunk::module::AsyncLoaderModule,
+    async_chunk::{async_load_targets, module::AsyncLoaderModule},
     chunk::{EcmascriptChunk, EcmascriptChunkItemOrBatchWithAsyncInfo},
-    manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
     single_file_ecmascript_output::SingleFileEcmascriptOutput,
 };
 use turbopack_nodejs::{EcmascriptBuildNodeChunk, EcmascriptBuildNodeRuntimeChunk};
@@ -96,31 +95,25 @@ async fn chunk_item_load_candidates(
     index: &AnalyzeModuleIndex,
 ) -> Result<Vec<ChunkLoadTarget>> {
     let module = item.module().to_resolved().await?;
-    let trigger = if let Some(loader) = ResolvedVc::try_downcast_type::<AsyncLoaderModule>(module) {
-        loader.await?.inner
-    } else if let Some(manifest) = ResolvedVc::try_downcast_type::<ManifestAsyncModule>(module) {
-        manifest.await?.inner
-    } else if let Some(loader) = ResolvedVc::try_downcast_type::<ManifestLoaderModule>(module) {
-        loader.await?.manifest.await?.inner
-    } else {
+    let Some(group) = async_load_targets(module).await? else {
         return Ok(vec![]);
     };
     // Use the same typed target as the module graph's async dependency, including
     // next/dynamic entry wrappers. Synthetic loader identities do not join it.
-    let ident = trigger.ident_string().owned().await?;
-    let trigger_module_index = *index.by_ident.get(&ident).ok_or_else(|| {
-        anyhow!("Async group trigger {ident} is missing from the analyzer module index")
-    })?;
     let references = item.references().await?;
     let assets = references.assets.await?;
-    Ok(assets
-        .iter()
-        .copied()
-        .map(|target| ChunkLoadTarget {
+    let mut candidates = Vec::new();
+    for trigger in group.entries() {
+        let ident = trigger.ident_string().owned().await?;
+        let trigger_module_index = *index.by_ident.get(&ident).ok_or_else(|| {
+            anyhow!("Async group trigger {ident} is missing from the analyzer module index")
+        })?;
+        candidates.extend(assets.iter().copied().map(|target| ChunkLoadTarget {
             target,
             trigger_module_index,
-        })
-        .collect())
+        }));
+    }
+    Ok(candidates)
 }
 
 /// Enumerate known browser/Node.js JS and CSS chunk items; unknown wrappers remain unsupported.

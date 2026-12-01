@@ -20,7 +20,8 @@ use turbopack_core::{
         ChunkItemWithAsyncModuleInfo, ChunkLoadRetry, ChunkType, ChunkableModule, ChunkingConfig,
         ChunkingConfigs, ChunkingContext, ContentHashing, CrossOrigin, EmitOption, EmitOptions,
         EntryChunkGroupResult, EvaluatableAsset, EvaluatableAssets, HmrChunkListSource,
-        SourceMapSourceType, UnusedReferences, UrlBehavior, WorkerConfigurationOptions,
+        NamedAsyncGroup, SourceMapSourceType, UnusedReferences, UrlBehavior,
+        WorkerConfigurationOptions,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
@@ -652,15 +653,36 @@ impl BrowserChunkingContext {
             source,
         ))
     }
+    // A hash distinguishes differing contents emitted by independent worker or entry graphs
+    // that use the same group name. Hashless templates keep the existing asset-derived name.
+    fn can_name_async_chunk(&self) -> bool {
+        match &self.chunk_filename {
+            Some(template) => {
+                match_name_placeholder(template)
+                    && CONTENT_HASH_PLACEHOLDER_REGEX
+                        .captures_iter(template)
+                        .any(|captures| {
+                            captures.name("len").is_none_or(|length| {
+                                length.as_str().parse::<usize>().unwrap_or(usize::MAX) >= 8
+                            })
+                        })
+            }
+            None => {
+                matches!(self.chunk_content_hashing, Some(ContentHashing::Direct { length }) if length >= 8)
+            }
+        }
+    }
+
     async fn generate_chunk(
         self: Vc<Self>,
         chunk: ResolvedVc<Box<dyn Chunk>>,
+        group_name: Option<RcStr>,
     ) -> Result<ResolvedVc<Box<dyn OutputAsset>>> {
         Ok(
             if let Some(ecmascript_chunk) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk)
             {
                 ResolvedVc::upcast(
-                    EcmascriptBrowserChunk::new(self, *ecmascript_chunk)
+                    EcmascriptBrowserChunk::new(self, *ecmascript_chunk, group_name)
                         .to_resolved()
                         .await?,
                 )
@@ -673,6 +695,74 @@ impl BrowserChunkingContext {
             },
         )
     }
+}
+
+/// Give the stable group stem to a single JS chunk wholly owned by that group. Shared
+/// chunks must have the same URL whichever importer reaches them first. If the group is
+/// split into multiple exclusive chunks there is no unique representative to name.
+async fn exclusive_async_chunk(
+    chunks: &[ResolvedVc<Box<dyn Chunk>>],
+    module_graph: ResolvedVc<ModuleGraph>,
+    group_index: u32,
+    module_merging: bool,
+) -> Result<Option<ResolvedVc<Box<dyn Chunk>>>> {
+    let module_groups = module_graph.chunk_group_info().module_chunk_groups();
+    let mut candidate = None;
+    'chunks: for &chunk in chunks {
+        let Some(js) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk) else {
+            continue;
+        };
+        let items = js.chunk_items().await?;
+        if items.is_empty() {
+            continue;
+        }
+        for item in items.iter() {
+            let module = item.module().to_resolved().await?;
+            let groups = match module_groups.get(&module).await? {
+                Some(groups) => Some(groups),
+                None if module_merging => {
+                    if let Some(original) = module_graph
+                        .merged_modules()
+                        .await?
+                        .get_original_module(module)
+                        .await?
+                    {
+                        module_groups.get(&original).await?
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            if !groups
+                .is_some_and(|groups| groups.count_ones() == 1 && groups.contains(group_index))
+            {
+                continue 'chunks;
+            }
+        }
+        if candidate.replace(chunk).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(candidate)
+}
+
+fn safe_chunk_stem(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 100
+        || !name
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+    {
+        return false;
+    }
+    // On Windows the device names are reserved even when followed by a file extension.
+    let name = name.to_ascii_uppercase();
+    !matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !matches!(
+            name.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        )
 }
 
 #[turbo_tasks::value_impl]
@@ -916,7 +1006,16 @@ impl ChunkingContext for BrowserChunkingContext {
                 match (filename_template, *chunk_content_hashing) {
                     (Some(filename), _) => {
                         let mut filename = filename.to_string();
-                        let name = escape_file_path(name);
+                        let name = if let Some(stem) = &prefix
+                            && ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(
+                                resolved_asset,
+                            )
+                            .is_some()
+                        {
+                            stem.to_string()
+                        } else {
+                            escape_file_path(name)
+                        };
 
                         if match_name_placeholder(&filename) {
                             filename = replace_name_placeholder(&filename, &name);
@@ -1143,8 +1242,24 @@ impl ChunkingContext for BrowserChunkingContext {
         let span = tracing::info_span!("chunking", name = display(ident.to_string().await?));
         async move {
             let this = self.await?;
-            let is_async_chunk_group = matches!(chunk_groups.as_slice(), [ChunkGroupKey::Async(_)]);
+            let is_async_chunk_group = matches!(
+                chunk_groups.as_slice(),
+                [ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. }]
+            );
             let chunk_group_info = module_graph.chunk_group_info();
+            let named_group = match chunk_groups.as_slice() {
+                [key @ ChunkGroupKey::NamedAsync { group, .. }]
+                    if matches!(this.runtime_type, RuntimeType::Production)
+                        && this.can_name_async_chunk()
+                        && safe_chunk_stem(&group.name) =>
+                {
+                    Some((
+                        group.name.clone(),
+                        chunk_group_info.get_index_of(key.clone()).await? as u32,
+                    ))
+                }
+                _ => None,
+            };
             let mut groups = SmallVec::with_capacity(chunk_groups.len());
             for key in chunk_groups {
                 groups.push(chunk_group_info.get_chunk_group(key).await?);
@@ -1165,9 +1280,21 @@ impl ChunkingContext for BrowserChunkingContext {
 
             let chunks = chunks.await?;
 
+            let named_chunk = if let Some((_, index)) = &named_group {
+                exclusive_async_chunk(&chunks, module_graph, *index, this.enable_module_merging)
+                    .await?
+            } else {
+                None
+            };
             let mut assets = chunks
                 .iter()
-                .map(|chunk| self.generate_chunk(*chunk))
+                .map(|&chunk| {
+                    let name = named_group
+                        .as_ref()
+                        .filter(|_| named_chunk == Some(chunk))
+                        .map(|(name, _)| name.clone());
+                    self.generate_chunk(chunk, name)
+                })
                 .try_join()
                 .await?;
 
@@ -1255,7 +1382,7 @@ impl ChunkingContext for BrowserChunkingContext {
 
             let mut assets: Vec<ResolvedVc<Box<dyn OutputAsset>>> = chunks
                 .iter()
-                .map(|chunk| self.generate_chunk(*chunk))
+                .map(|chunk| self.generate_chunk(*chunk, None))
                 .try_join()
                 .await?;
 
@@ -1564,6 +1691,7 @@ impl ChunkingContext for BrowserChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context = ResolvedVc::upcast::<Box<dyn ChunkingContext>>(self);
         if self.await?.single_chunk {
@@ -1589,11 +1717,13 @@ impl ChunkingContext for BrowserChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             );
-            let loader_module = ManifestLoaderModule::new(manifest_asset);
+            let loader_module = ManifestLoaderModule::new(manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -1625,13 +1755,14 @@ impl ChunkingContext for BrowserChunkingContext {
             )
             .to_resolved()
             .await?;
-        Ok(*self.generate_chunk(chunk).await?)
+        Ok(*self.generate_chunk(chunk, None).await?)
     }
 
     #[turbo_tasks::function]
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
         let use_manifest = self.await?.manifest_chunks
             // This guard is in place so that only javascript goes
@@ -1641,9 +1772,9 @@ impl ChunkingContext for BrowserChunkingContext {
             )
             .is_some();
         Ok(if use_manifest {
-            ManifestLoaderModule::asset_ident_for(module)
+            ManifestLoaderModule::asset_ident_for(module, group)
         } else {
-            AsyncLoaderModule::asset_ident_for(module)
+            AsyncLoaderModule::asset_ident_for(module, group)
         })
     }
 
@@ -2063,7 +2194,7 @@ mod tests {
                 *context.is_hot_module_replacement_enabled().await?,
                 self_accept
             );
-            let loader = AsyncLoaderModule::new(target, context, AvailabilityInfo::root());
+            let loader = AsyncLoaderModule::new(target, context, AvailabilityInfo::root(), None);
             let content = loader
                 .chunk_item_content(context, graph, None, true)
                 .await?;

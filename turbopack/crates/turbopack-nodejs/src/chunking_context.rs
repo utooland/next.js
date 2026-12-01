@@ -12,7 +12,7 @@ use turbopack_core::{
         AssetSuffix, Chunk, ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
         ChunkingContext, ContentHashing, EmitOption, EmitOptions, EntryChunkGroupResult,
-        EvaluatableAsset, SourceMapSourceType, UnusedReferences, UrlBehavior,
+        EvaluatableAsset, NamedAsyncGroup, SourceMapSourceType, UnusedReferences, UrlBehavior,
         WorkerConfigurationOptions,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
@@ -756,6 +756,7 @@ impl ChunkingContext for NodeJsChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context: ResolvedVc<Box<dyn ChunkingContext>> =
             Vc::upcast::<Box<dyn ChunkingContext>>(self)
@@ -774,13 +775,15 @@ impl ChunkingContext for NodeJsChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             )
             .to_resolved()
             .await?;
-            let loader_module = ManifestLoaderModule::new(*manifest_asset);
+            let loader_module = ManifestLoaderModule::new(*manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -819,6 +822,7 @@ impl ChunkingContext for NodeJsChunkingContext {
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
         let use_manifest = self.await?.manifest_chunks
             // This guard is in place so that only javascript goes
@@ -828,9 +832,9 @@ impl ChunkingContext for NodeJsChunkingContext {
             )
             .is_some();
         Ok(if use_manifest {
-            ManifestLoaderModule::asset_ident_for(module)
+            ManifestLoaderModule::asset_ident_for(module, group)
         } else {
-            AsyncLoaderModule::asset_ident_for(module)
+            AsyncLoaderModule::asset_ident_for(module, group)
         })
     }
 

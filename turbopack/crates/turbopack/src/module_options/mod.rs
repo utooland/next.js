@@ -251,6 +251,7 @@ impl ModuleOptions {
                     cjs_scope_hoisting,
                     cross_module_constants,
                     lazy_compilation,
+                    async_import_groups,
                     ref preset_env_config,
                     ..
                 },
@@ -351,6 +352,7 @@ impl ModuleOptions {
             cjs_scope_hoisting,
             cross_module_constants,
             lazy_compilation,
+            async_import_groups,
             ..Default::default()
         };
         let ecmascript_options_vc = ecmascript_options.resolved_cell();

@@ -94,11 +94,13 @@ async fn derived_isolated_merged_groups(
             // Follow async importer ancestry, not every group containing the shared proxy:
             // unrelated pages' merged groups can also contain other client entries.
             for group in source_groups.iter() {
-                if let ChunkGroupKind::Async(module) = &group.kind
-                    && chunk_group_info
-                        .get_async_loader_ancestor_chunk_groups(**module)
-                        .await?
-                        .contains(&server_component_index)
+                if matches!(
+                    group.kind,
+                    ChunkGroupKind::Async(_) | ChunkGroupKind::NamedAsync { .. }
+                ) && chunk_group_info
+                    .get_async_loader_ancestor_chunk_groups(group.index)
+                    .await?
+                    .contains(&server_component_index)
                 {
                     indices.insert(group.index);
                 }

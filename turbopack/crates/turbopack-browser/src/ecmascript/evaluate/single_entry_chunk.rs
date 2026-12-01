@@ -73,7 +73,7 @@ impl EcmascriptBrowserSingleEntryChunk {
                 .await?,
         );
 
-        let module_chunk = EcmascriptBrowserChunk::new(*this.chunking_context, *this.chunk);
+        let module_chunk = EcmascriptBrowserChunk::new(*this.chunking_context, *this.chunk, None);
         code.push_code(&*module_chunk.own_content().code().await?)?;
 
         let shared_runtime = *this.chunking_context.shared_runtime().await?;
