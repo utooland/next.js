@@ -210,6 +210,10 @@ pub enum TypeofWindow {
     Undefined,
 }
 
+/// Exact dynamic import requests mapped to their configured async group.
+#[turbo_tasks::value(transparent)]
+pub struct AsyncImportGroups(std::collections::BTreeMap<RcStr, RcStr>);
+
 #[turbo_tasks::value(shared)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct EcmascriptOptions {
@@ -265,6 +269,8 @@ pub struct EcmascriptOptions {
     pub cross_module_constants: bool,
     /// Whether dynamic import targets are compiled after their runtime proxy is activated.
     pub lazy_compilation: bool,
+    /// An empty map enables explicit chunk name comments. None leaves grouping to the bundler.
+    pub async_import_groups: Option<ResolvedVc<AsyncImportGroups>>,
 }
 
 #[turbo_tasks::value(task_input)]

@@ -50,7 +50,7 @@ pub async fn children_from_module_references(
                     rcstr!("parallel reference")
                 }
             }
-            Some(ChunkingType::Async) => rcstr!("async reference"),
+            Some(ChunkingType::Async | ChunkingType::NamedAsync(_)) => rcstr!("async reference"),
             Some(ChunkingType::Isolated { .. }) => rcstr!("isolated reference"),
             Some(ChunkingType::Shared { .. }) => rcstr!("shared reference"),
             Some(ChunkingType::Traced { .. }) => rcstr!("traced reference"),

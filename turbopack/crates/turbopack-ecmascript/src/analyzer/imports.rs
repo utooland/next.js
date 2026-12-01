@@ -519,6 +519,8 @@ pub struct ImportAttributes {
     /// const { b } = await import(/* turbopackExports: "b" */ "module");
     /// ```
     pub export_names: Option<SmallVec<[RcStr; 1]>>,
+    /// Explicit group for a statically resolved dynamic import.
+    pub chunk_name: Option<RcStr>,
     /// Whether to use a specific chunking type for this import.
     //
     /// This is set by using a or `turbopackChunkingType` comment.
@@ -536,6 +538,7 @@ impl ImportAttributes {
             ignore: false,
             optional: false,
             export_names: None,
+            chunk_name: None,
             chunking_type: None,
         }
     }
@@ -1774,7 +1777,6 @@ impl Visit for Analyzer<'_> {
 }
 
 /// Parse magic comment directives from the leading comments of a call argument.
-/// Returns (ignore, optional) directives if any are found.
 fn parse_directives(
     comments: &dyn Comments,
     value: Option<&ExprOrSpread>,
@@ -1786,9 +1788,12 @@ fn parse_directives(
     let mut optional = None;
     let mut export_names = None;
     let mut chunking_type = None;
+    let mut chunk_name = None;
 
     // Process all comments, last one wins for each directive type
     for comment in leading_comments.iter() {
+        // Existing directives consume a whole comment. Splitting them on commas
+        // would activate previously ignored directives such as webpackIgnore.
         if let Some((directive, val)) = comment.text.trim().split_once(':') {
             let val = val.trim();
             match directive.trim() {
@@ -1811,19 +1816,85 @@ fn parse_directives(
                 _ => {} // ignore anything else
             }
         }
+        if comment.text.contains("ChunkName") {
+            for part in magic_comment_parts(&comment.text) {
+                if let Some((key, val)) = part.split_once(':')
+                    && matches!(key.trim(), "webpackChunkName" | "turbopackChunkName")
+                    && let Some(name) = parse_chunk_name(val.trim())
+                {
+                    chunk_name = Some(name);
+                }
+            }
+        }
     }
 
     // Return Some only if at least one directive was found
-    if ignore.is_some() || optional.is_some() || export_names.is_some() || chunking_type.is_some() {
+    if ignore.is_some()
+        || optional.is_some()
+        || export_names.is_some()
+        || chunking_type.is_some()
+        || chunk_name.is_some()
+    {
         Some(ImportAttributes {
             ignore: ignore.unwrap_or(false),
             optional: optional.unwrap_or(false),
             export_names,
             chunking_type,
+            chunk_name,
         })
     } else {
         None
     }
+}
+
+// Directives may share a comment. A comma inside a string or an exports array
+// belongs to the directive's value.
+fn magic_comment_parts(comment: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut depth = 0u32;
+    comment.split(move |ch| {
+        if let Some(end) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == end {
+                quote = None;
+            }
+        } else {
+            match ch {
+                '\'' | '"' | '`' => quote = Some(ch),
+                '[' | '(' | '{' => depth += 1,
+                ']' | ')' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    })
+}
+
+fn parse_chunk_name(value: &str) -> Option<RcStr> {
+    use swc_core::ecma::parser::{Parser, StringInput, Syntax};
+
+    if !value.starts_with(['\'', '"']) {
+        return None;
+    }
+    let mut parser = Parser::new(
+        Syntax::default(),
+        StringInput::new(value, BytePos(0), BytePos(value.len() as u32)),
+        None,
+    );
+    let script = parser.parse_script().ok()?;
+    let [Stmt::Expr(expr)] = &script.body[..] else {
+        return None;
+    };
+    let Expr::Lit(Lit::Str(literal)) = &*expr.expr else {
+        return None;
+    };
+    let name = literal.value.as_str()?;
+    (!name.trim().is_empty()).then(|| name.into())
 }
 
 /// Parse export names from a `webpackExports` or `turbopackExports` comment value.
@@ -1913,6 +1984,21 @@ mod tests {
     use swc_core::{atoms::Atom, common::DUMMY_SP};
 
     use super::*;
+
+    #[test]
+    fn chunk_name_directives_accept_js_strings_alongside_other_options() {
+        let comment =
+            r#"webpackExports: ["a", "b"], turbopackChunkName: 'a,b\'s', webpackIgnore: false"#;
+        let parts: Vec<_> = magic_comment_parts(comment).collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(
+            parse_chunk_name(parts[1].split_once(':').unwrap().1.trim()),
+            Some(rcstr!("a,b's"))
+        );
+        assert_eq!(parse_chunk_name(r#""settings""#), Some(rcstr!("settings")));
+        assert_eq!(parse_chunk_name(r#""a" + "b""#), None);
+        assert_eq!(parse_chunk_name("'  '"), None);
+    }
 
     /// Helper to create a string literal expression
     fn str_lit(s: &str) -> Box<Expr> {

@@ -288,7 +288,8 @@ impl EcmascriptChunkPlaceable for LazyCompilationProxyModule {
 
         let inner_code = if this.is_active_in(module_graph).await? {
             let target = this.target.await?.referenced_module().await?;
-            let loader_ident = chunking_context.async_loader_chunk_item_ident(Vc::upcast(*target));
+            let loader_ident =
+                chunking_context.async_loader_chunk_item_ident(Vc::upcast(*target), None);
             let loader_id = chunking_context
                 .chunk_item_id_strategy()
                 .await?

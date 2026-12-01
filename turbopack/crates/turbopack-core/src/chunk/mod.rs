@@ -322,6 +322,19 @@ impl Display for TracedMode {
     }
 }
 
+/// The identity shared by named dynamic imports in one compilation layer.
+#[turbo_tasks::task_input]
+#[derive(
+    Debug, Clone, Hash, Serialize, Deserialize, Eq, PartialEq, ValueDebugFormat, Encode, Decode,
+)]
+pub struct NamedAsyncGroup {
+    pub name: RcStr,
+    pub layer: Option<RcStr>,
+}
+
+/// A loader returns its target module after loading the optional named group.
+pub type AsyncLoaderKey<T> = (ResolvedVc<Box<T>>, Option<NamedAsyncGroup>);
+
 /// Specifies how a chunk interacts with other chunks when building a chunk
 /// group
 #[derive(
@@ -350,6 +363,8 @@ pub enum ChunkingType {
     /// An async loader is placed into the referencing chunk and loads the
     /// separate chunk group in which the module is placed.
     Async,
+    /// Load all targets referenced with the same name in this layer.
+    NamedAsync(NamedAsyncGroup),
     /// Create a new chunk group in a separate context, merging references with the same tag into a
     /// single chunk group. It does not inherit the available modules from the parent.
     // TODO this is currently skipped in chunking
@@ -397,6 +412,7 @@ impl Display for ChunkingType {
                 )
             }
             ChunkingType::Async => write!(f, "Async"),
+            ChunkingType::NamedAsync(group) => write!(f, "NamedAsync({group:?})"),
             ChunkingType::PerEntry => write!(f, "PerEntry"),
             ChunkingType::Isolated {
                 _ty,
@@ -443,6 +459,13 @@ impl Display for ChunkingType {
 }
 
 impl ChunkingType {
+    pub fn async_group(&self) -> Option<&NamedAsyncGroup> {
+        match self {
+            Self::NamedAsync(group) => Some(group),
+            _ => None,
+        }
+    }
+
     pub fn is_inherit_async(&self) -> bool {
         matches!(
             self,
@@ -484,6 +507,7 @@ impl ChunkingType {
                 inherit_async: false,
             },
             ChunkingType::Async => ChunkingType::Async,
+            ChunkingType::NamedAsync(group) => ChunkingType::NamedAsync(group.clone()),
             ChunkingType::PerEntry => ChunkingType::PerEntry,
             ChunkingType::Isolated { _ty, merge_tag } => ChunkingType::Isolated {
                 _ty: *_ty,
@@ -523,8 +547,8 @@ pub struct ChunkGroupContentInner {
     pub chunkable_items: Vec<ChunkableModuleOrBatch>,
     /// As an optimization, we also keep track of the batch groups that were discovered.
     pub batch_groups: Vec<ResolvedVc<ModuleBatchGroup>>,
-    /// The modules that were imported with ChunkingType::Async
-    pub async_modules: OrderedAutoSet<ResolvedVc<Box<dyn ChunkableModule>>>,
+    /// The target and group of every asynchronous loader needed here.
+    pub async_modules: OrderedAutoSet<AsyncLoaderKey<dyn ChunkableModule>>,
     /// All modules that implement CollectingModule
     pub collecting_modules: OrderedAutoSet<ResolvedVc<Box<dyn CollectingModule>>>,
 }

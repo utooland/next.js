@@ -15,7 +15,7 @@ use turbopack_core::{
     source_map::SourceMapGenerationOptions,
 };
 use turbopack_ecmascript::{
-    AnalyzeMode, TypeofWindow,
+    AnalyzeMode, AsyncImportGroups, TypeofWindow,
     references::esm::UrlRewriteBehavior,
     transform::{PresetEnvConfig, ReactCompilerTarget, ReactCompilerTransformOptions},
 };
@@ -302,6 +302,8 @@ pub struct EcmascriptOptionsContext {
     pub cross_module_constants: bool,
     /// Whether dynamic import targets are compiled after their runtime proxy is activated.
     pub lazy_compilation: bool,
+    /// Enables named async imports, with optional exact request-to-group mappings.
+    pub async_import_groups: Option<ResolvedVc<AsyncImportGroups>>,
 
     /// Additional SWC preset-env options (mode, coreJs, include, exclude, etc.).
     pub preset_env_config: Option<ResolvedVc<PresetEnvConfig>>,

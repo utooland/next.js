@@ -23,6 +23,7 @@ use crate::{BrowserChunkingContext, ecmascript::content::EcmascriptBrowserChunkC
 pub struct EcmascriptBrowserChunk {
     chunking_context: ResolvedVc<BrowserChunkingContext>,
     chunk: ResolvedVc<EcmascriptChunk>,
+    group_name: Option<RcStr>,
 }
 
 #[turbo_tasks::value_impl]
@@ -32,10 +33,12 @@ impl EcmascriptBrowserChunk {
     pub fn new(
         chunking_context: ResolvedVc<BrowserChunkingContext>,
         chunk: ResolvedVc<EcmascriptChunk>,
+        group_name: Option<RcStr>,
     ) -> Vc<Self> {
         EcmascriptBrowserChunk {
             chunking_context,
             chunk,
+            group_name,
         }
         .cell()
     }
@@ -59,7 +62,7 @@ impl EcmascriptBrowserChunk {
             let component_chunk = ResolvedVc::try_downcast_type::<EcmascriptChunk>(component)
                 .context("merged chunk component_chunks must be ecmascript chunks")?;
             assets.push(ResolvedVc::upcast(
-                EcmascriptBrowserChunk::new(*self.chunking_context, *component_chunk)
+                EcmascriptBrowserChunk::new(*self.chunking_context, *component_chunk, None)
                     .to_resolved()
                     .await?,
             ));
@@ -169,9 +172,12 @@ impl OutputAsset for EcmascriptBrowserChunk {
     async fn path(self: Vc<Self>) -> Result<Vc<FileSystemPath>> {
         let this = self.await?;
         let ident = this.ident_for_path().await?;
-        Ok(this
-            .chunking_context
-            .chunk_path(Some(Vc::upcast(self)), ident, None, rcstr!(".js")))
+        Ok(this.chunking_context.chunk_path(
+            Some(Vc::upcast(self)),
+            ident,
+            this.group_name.clone(),
+            rcstr!(".js"),
+        ))
     }
 }
 

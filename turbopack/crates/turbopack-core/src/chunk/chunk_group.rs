@@ -15,8 +15,8 @@ use super::{
 };
 use crate::{
     chunk::{
-        AsyncLoaderAvailabilityMap, ChunkGroupContent, ChunkGroupContentInner, ChunkableModule,
-        ChunkingType, Chunks,
+        AsyncLoaderAvailabilityMap, AsyncLoaderKey, ChunkGroupContent, ChunkGroupContentInner,
+        ChunkableModule, ChunkingType, Chunks,
         chunk_item_batch::{ChunkItemBatchGroup, ChunkItemOrBatchWithAsyncModuleInfo},
     },
     emit_collect::CollectingModule,
@@ -149,33 +149,39 @@ pub async fn make_chunk_group(
         } else {
             availability_info
         };
-    let async_loaders_with_availability = async_modules
+    let (async_loader_availability, async_loaders): (FxHashMap<_, _>, Vec<_>) = async_modules
         .iter()
-        .copied()
-        .map(async |module| {
+        .map(async |key| {
+            let (module, group) = key;
             // Only pass on what the async chunk group can observe. The full availability is
             // specific to this chunk group, which would make every async loader unique to it.
+            // A nested import can name the group containing its own factory. Passing the current
+            // group prevents a loader from requesting its own output, including when nested
+            // availability optimizations are otherwise disabled.
+            let async_availability_info = if group.is_some() {
+                new_availability_info.in_async_module()
+            } else {
+                async_availability_info
+            };
             let availability_info = async_availability_info
-                .canonicalize_for_async_loader(module_graph, ResolvedVc::upcast(module))
+                .canonicalize_for_async_group(
+                    module_graph,
+                    async_availability_info
+                        .async_chunk_group_key(ResolvedVc::upcast(*module), group.clone()),
+                )
                 .await?;
             let async_loader = chunking_context
-                .async_loader_chunk_item(*module, *module_graph, availability_info)
+                .async_loader_chunk_item(**module, *module_graph, availability_info, group.clone())
                 .to_resolved()
                 .await?;
-            Ok((module, availability_info, async_loader))
+            Ok(((key.clone(), availability_info), async_loader))
         })
         .try_join()
-        .await?;
-    let async_loader_availability = ResolvedVc::<AsyncLoaderAvailabilityMap>::cell(
-        async_loaders_with_availability
-            .iter()
-            .map(|&(module, availability_info, _)| (module, availability_info))
-            .collect::<FxHashMap<_, _>>(),
-    );
-    let async_loaders = async_loaders_with_availability
+        .await?
         .into_iter()
-        .map(|(_, _, async_loader)| async_loader)
-        .collect::<Vec<_>>();
+        .unzip();
+    let async_loader_availability =
+        ResolvedVc::<AsyncLoaderAvailabilityMap>::cell(async_loader_availability);
     let async_loader_chunk_items = async_loaders
         .iter()
         .map(async |&chunk_item| {
@@ -321,7 +327,7 @@ async fn chunk_group_content_operation(
     struct TraverseState {
         unsorted_items: ModuleToChunkableMap,
         chunkable_items: FxIndexSet<ChunkableModuleOrBatch>,
-        async_modules: OrderedAutoSet<ResolvedVc<Box<dyn ChunkableModule>>>,
+        async_modules: OrderedAutoSet<AsyncLoaderKey<dyn ChunkableModule>>,
         collecting_modules: OrderedAutoSet<ResolvedVc<Box<dyn CollectingModule>>>,
     }
 
@@ -463,19 +469,20 @@ async fn chunk_group_content_operation(
                             GraphTraversalAction::Exclude
                         }
                     }
-                    ChunkingType::Async => {
+                    ChunkingType::Async | ChunkingType::NamedAsync(_) => {
                         if can_split_async {
+                            let group = edge.ty.async_group().cloned();
                             let chunkable_module =
                                 ResolvedVc::try_downcast(edge.module.unwrap())
                                     .context("Module in async chunking edge is not chunkable")?;
                             let is_async_loader_available = async_loader_chunk_groups
-                                .get(&ResolvedVc::upcast(chunkable_module))
+                                .get(&(ResolvedVc::upcast(chunkable_module), group.clone()))
                                 .is_some_and(|groups| {
                                     available_chunk_groups
                                         .is_some_and(|available| !groups.is_disjoint(available))
                                 });
                             if !is_async_loader_available {
-                                state.async_modules.insert(chunkable_module);
+                                state.async_modules.insert((chunkable_module, group));
                             }
                             GraphTraversalAction::Exclude
                         } else if is_available {
@@ -776,7 +783,10 @@ mod tests {
             |async_modules: [ResolvedVc<Box<dyn ChunkableModule>>; 2]| ChunkGroupContentInner {
                 chunkable_items: vec![],
                 batch_groups: vec![],
-                async_modules: async_modules.into_iter().collect(),
+                async_modules: async_modules
+                    .into_iter()
+                    .map(|module| (module, None))
+                    .collect(),
                 collecting_modules: Default::default(),
             };
         assert!(content([a, b]) == content([a, b]));
@@ -833,7 +843,10 @@ mod tests {
         Ok(ChunkGroupContentInner {
             chunkable_items: vec![],
             batch_groups: vec![],
-            async_modules: async_modules.into_iter().collect(),
+            async_modules: async_modules
+                .into_iter()
+                .map(|module| (module, None))
+                .collect(),
             collecting_modules: Default::default(),
         }
         .cell())
@@ -855,7 +868,7 @@ mod tests {
         let content = content.connect().await?;
         Ok(ContentReadResult {
             execution: CONTENT_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
-            first_async_module: *content.async_modules.iter().next().unwrap(),
+            first_async_module: content.async_modules.iter().next().unwrap().0,
         }
         .cell())
     }

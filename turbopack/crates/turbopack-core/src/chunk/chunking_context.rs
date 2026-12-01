@@ -11,7 +11,7 @@ use turbo_tasks_hash::DeterministicHash;
 use crate::{
     asset::{Asset, AssetContent},
     chunk::{
-        ChunkItem, ChunkType, ChunkableModule, availability_info::AvailabilityInfo,
+        AsyncLoaderKey, ChunkItem, ChunkType, ChunkableModule, availability_info::AvailabilityInfo,
         chunk_id_strategy::ModuleIdStrategy,
     },
     environment::{ChunkLoading, Environment},
@@ -108,7 +108,7 @@ pub enum ChunkGroupType {
 /// doesn't create an async loader for a module when an available chunk group already did.
 #[turbo_tasks::value(transparent, cell = "keyed")]
 pub struct AsyncLoaderAvailabilityMap(
-    FxHashMap<ResolvedVc<Box<dyn ChunkableModule>>, AvailabilityInfo>,
+    FxHashMap<AsyncLoaderKey<dyn ChunkableModule>, AvailabilityInfo>,
 );
 
 #[turbo_tasks::value(shared)]
@@ -170,7 +170,7 @@ impl ChunkGroupResult {
         module: ResolvedVc<Box<dyn ChunkableModule>>,
     ) -> Result<Option<AvailabilityInfo>> {
         for chunk_group in &self.async_loader_availability {
-            if let Some(availability_info) = chunk_group.get(&module).await? {
+            if let Some(availability_info) = chunk_group.get(&(module, None)).await? {
                 return Ok(Some(*availability_info));
             }
         }
@@ -571,10 +571,14 @@ pub trait ChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<crate::chunk::NamedAsyncGroup>,
     ) -> Vc<Box<dyn ChunkItem>>;
     #[turbo_tasks::function]
-    fn async_loader_chunk_item_ident(&self, module: Vc<Box<dyn ChunkableModule>>)
-    -> Vc<AssetIdent>;
+    fn async_loader_chunk_item_ident(
+        &self,
+        module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<crate::chunk::NamedAsyncGroup>,
+    ) -> Vc<AssetIdent>;
 
     /// Places a synthesized chunk item into a standalone output chunk without module graph
     /// traversal.

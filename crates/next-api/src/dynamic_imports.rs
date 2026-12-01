@@ -110,7 +110,7 @@ pub(crate) async fn collect_next_dynamic_chunks(
             // The react-loadable manifest needs the final CSS and JavaScript files so
             // next/dynamic can preload them during SSR. Do not use a lazy manifest loader here.
             let async_loader =
-                AsyncLoaderModule::new(*module, *chunking_context, availability_info)
+                AsyncLoaderModule::new(*module, *chunking_context, availability_info, None)
                     .to_resolved()
                     .await?
                     .as_chunk_item(*module_graph, *chunking_context);
@@ -252,9 +252,14 @@ impl AsyncLoaderResolver<'_> {
             );
         };
         Ok(
-            match *AsyncLoaderModule::new(*async_module, *self.chunking_context, availability_info)
-                .chunk_group_result(*self.module_graph)
-                .await?
+            match *AsyncLoaderModule::new(
+                *async_module,
+                *self.chunking_context,
+                availability_info,
+                None,
+            )
+            .chunk_group_result(*self.module_graph)
+            .await?
             {
                 Some(chunk_group) => Some(chunk_group.await?),
                 None => None,
