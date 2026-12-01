@@ -1792,10 +1792,9 @@ fn parse_directives(
 
     // Process all comments, last one wins for each directive type
     for comment in leading_comments.iter() {
-        for part in magic_comment_parts(&comment.text) {
-            let Some((directive, val)) = part.trim().split_once(':') else {
-                continue;
-            };
+        // Existing directives consume a whole comment. Splitting them on commas
+        // would activate previously ignored directives such as webpackIgnore.
+        if let Some((directive, val)) = comment.text.trim().split_once(':') {
             let val = val.trim();
             match directive.trim() {
                 "webpackIgnore" | "turbopackIgnore" => match val {
@@ -1814,12 +1813,17 @@ fn parse_directives(
                 "turbopackChunkingType" => {
                     chunking_type = parse_chunking_type_annotation(value.span(), val);
                 }
-                "webpackChunkName" | "turbopackChunkName" => {
-                    if let Some(name) = parse_chunk_name(val) {
-                        chunk_name = Some(name);
-                    }
-                }
                 _ => {} // ignore anything else
+            }
+        }
+        if comment.text.contains("ChunkName") {
+            for part in magic_comment_parts(&comment.text) {
+                if let Some((key, val)) = part.split_once(':')
+                    && matches!(key.trim(), "webpackChunkName" | "turbopackChunkName")
+                    && let Some(name) = parse_chunk_name(val.trim())
+                {
+                    chunk_name = Some(name);
+                }
             }
         }
     }
