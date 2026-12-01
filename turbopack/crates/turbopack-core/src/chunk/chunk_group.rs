@@ -58,6 +58,17 @@ pub async fn make_chunk_group(
     let should_merge_modules = *chunking_context.is_module_merging_enabled().await?;
     let batching_config = chunking_context.batching_config().to_resolved().await?;
 
+    // In flat mode a nested loader normally shares its availability with sibling callers.
+    // A direct reference back to the group we are emitting is already satisfied locally.
+    let mut current_named_groups = SmallVec::<[_; 1]>::new();
+    if !is_nested_async_availability_enabled && availability_info.is_in_async_module() {
+        for chunk_group in &chunk_groups {
+            if let ChunkGroup::NamedAsync { group, .. } = chunk_group {
+                current_named_groups.push(group.clone());
+            }
+        }
+    }
+
     let ChunkGroupContent {
         inner,
         availability_info: new_availability_info,
@@ -155,10 +166,10 @@ pub async fn make_chunk_group(
             let (module, group) = key;
             // Only pass on what the async chunk group can observe. The full availability is
             // specific to this chunk group, which would make every async loader unique to it.
-            // A nested import can name the group containing its own factory. Passing the current
-            // group prevents a loader from requesting its own output, including when nested
-            // availability optimizations are otherwise disabled.
-            let async_availability_info = if group.is_some() {
+            let async_availability_info = if group
+                .as_ref()
+                .is_some_and(|group| current_named_groups.contains(group))
+            {
                 new_availability_info.in_async_module()
             } else {
                 async_availability_info
