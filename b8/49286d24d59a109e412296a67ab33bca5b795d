@@ -38,6 +38,7 @@ turbopack/crates/turbopack-nodejs/src/lib.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 10-11
 turbopack/crates/turbopack-node/src/worker_pool/operation.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 16-19,64-66,87,89-90
+  s_91ab1c1d31f850::t_4c690b44413ae1 21
 turbopack/crates/turbo-rcstr-macros/src/lib.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 41-50,56,60-70,78
 turbopack/crates/turbopack-dev-server/Cargo.toml
@@ -242,6 +243,7 @@ turbopack/crates/turbopack-css/src/process.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 396,423,466-467,472-481,495,497-513,520,537-542,546,562,578-585,587,590-594,597-599,652-660,671-675,720,725,732
 turbopack/crates/turbopack-node/Cargo.toml
   s_91ab1c1d31f850::t_bda30af133ea7b 18,61-65
+  s_91ab1c1d31f850::t_4c690b44413ae1 17
 turbopack/crates/turbopack-ecmascript/src/lib.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 141,1375-1382,1408-1415,1418-1436,1505,1837-1839,1842,1891,2580,2601-2604,2639-2655,2669-2675,2714-2719
 turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/dom/runtime-backend-dom.ts
@@ -254,6 +256,7 @@ turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/
   s_91ab1c1d31f850::t_bda30af133ea7b 15
 turbopack/crates/turbopack-node/src/worker_pool/mod.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 20-23,31,38-40,43-51,61,140,142-144,182-189,193-200
+  s_91ab1c1d31f850::t_4c690b44413ae1 32
 turbopack/crates/turbo-tasks-fs/src/content.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 21-22,105,159-206,537-541
 turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/index.js
