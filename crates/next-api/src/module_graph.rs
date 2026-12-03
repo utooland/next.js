@@ -278,7 +278,10 @@ impl NextDynamicGraph {
                             // add redundant nodes and change the state of pending children.
                             if let Entry::Vacant(entry) = state_map.entry(module) {
                                 let mut state = parent_state;
-                                if matches!(ref_data.chunking_type, ChunkingType::Async) {
+                                if matches!(
+                                    ref_data.chunking_type,
+                                    ChunkingType::Async | ChunkingType::NamedAsync(_)
+                                ) {
                                     state.async_module = Some(u32::try_from(async_modules.len())?);
                                     async_modules.push(AsyncModuleNode {
                                         module,

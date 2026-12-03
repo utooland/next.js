@@ -6,6 +6,7 @@ use either::Either;
 use indexmap::map::Entry;
 use petgraph::{algo::tarjan_scc, graphmap::DiGraphMap};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::{SmallVec, smallvec};
 use tracing::Instrument;
 use turbo_bitset::Bitset;
 use turbo_rcstr::RcStr;
@@ -16,7 +17,7 @@ use turbo_tasks::{
 use turbo_tasks_hash::Xxh3Hash64Hasher;
 
 use crate::{
-    chunk::ChunkingType,
+    chunk::{AsyncLoaderKey, ChunkingType, NamedAsyncGroup},
     emit_collect::CollectingModule,
     module::{ActivatableModule, Module},
     module_graph::{GraphTraversalAction, ModuleGraph, RefData, collect::CollectedModules},
@@ -24,6 +25,15 @@ use crate::{
 
 #[turbo_tasks::value(transparent, cell = "keyed")]
 pub struct ModuleToChunkGroups(FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset>);
+
+/// For each loader identity, the chunk groups in which its factory is registered.
+#[turbo_tasks::value(transparent, cell = "keyed")]
+pub struct AsyncLoaderToChunkGroups(FxHashMap<AsyncLoaderKey<dyn Module>, Bitset>);
+
+/// Chunk groups reachable in one runtime. Only needed when named imports occur in an isolated
+/// runtime.
+#[turbo_tasks::value(transparent, cell = "keyed")]
+pub struct RuntimeChunkGroups(FxHashMap<RuntimeRoot, Bitset>);
 
 /// See [`ChunkGroupInfo::chunk_group_ident_hashes`].
 #[turbo_tasks::value(transparent)]
@@ -49,6 +59,11 @@ pub enum ChunkGroupKind {
     Entry,
     /// See [`ChunkGroup::Async`].
     Async(ResolvedVc<Box<dyn Module>>),
+    /// See [`ChunkGroup::NamedAsync`].
+    NamedAsync {
+        group: NamedAsyncGroup,
+        isolated_root: Option<ResolvedVc<Box<dyn Module>>>,
+    },
     /// See [`ChunkGroup::Isolated`].
     Isolated(ResolvedVc<Box<dyn Module>>),
     /// See [`ChunkGroup::IsolatedMerged`].
@@ -70,6 +85,13 @@ impl ChunkGroupKind {
         Some(match self {
             ChunkGroupKind::Entry | ChunkGroupKind::SharedMultiple => return None,
             ChunkGroupKind::Async(module) => ChunkGroupKey::Async(*module),
+            ChunkGroupKind::NamedAsync {
+                group,
+                isolated_root,
+            } => ChunkGroupKey::NamedAsync {
+                group: group.clone(),
+                isolated_root: *isolated_root,
+            },
             ChunkGroupKind::Isolated(module) => ChunkGroupKey::Isolated(*module),
             ChunkGroupKind::IsolatedMerged { parent, merge_tag } => ChunkGroupKey::IsolatedMerged {
                 parent: ChunkGroupId::from(*parent),
@@ -90,6 +112,14 @@ impl From<&ChunkGroup> for ChunkGroupKind {
         match chunk_group {
             ChunkGroup::Entry(_) => ChunkGroupKind::Entry,
             ChunkGroup::Async(module) => ChunkGroupKind::Async(*module),
+            ChunkGroup::NamedAsync {
+                group,
+                isolated_root,
+                ..
+            } => ChunkGroupKind::NamedAsync {
+                group: group.clone(),
+                isolated_root: *isolated_root,
+            },
             ChunkGroup::Isolated(module) => ChunkGroupKind::Isolated(*module),
             ChunkGroup::IsolatedMerged {
                 parent, merge_tag, ..
@@ -195,15 +225,14 @@ impl AsyncLoaderRelevantChunkGroups {
     }
 }
 
-/// [`AsyncLoaderRelevantChunkGroups`] for each async chunk group, keyed by the module the async
-/// chunk group is created for (the `m` of [`ChunkGroupKey::Async`]). It is computed together with
-/// the chunk groups in [`compute_chunk_group_info`]. A module has no entry if it has no async chunk
-/// group in this graph, if it is an [`crate::module::ActivatableModule`], or if the chunking of its
-/// async chunk group can't be fully determined (an opaque subgraph). Its async loader then keeps
-/// the given availability.
+/// [`AsyncLoaderRelevantChunkGroups`] for each async chunk group, keyed by its group identity. It
+/// is computed together with the chunk groups in [`compute_chunk_group_info`]. A module has no
+/// entry if it has no async chunk group in this graph, if it is an
+/// [`crate::module::ActivatableModule`], or if the chunking of its async chunk group can't be fully
+/// determined (an opaque subgraph). Its async loader then keeps the given availability.
 #[turbo_tasks::value(transparent, cell = "keyed")]
 pub struct AsyncLoaderRelevantChunkGroupsMap(
-    FxHashMap<ResolvedVc<Box<dyn Module>>, AsyncLoaderRelevantChunkGroups>,
+    FxHashMap<ChunkGroupKey, AsyncLoaderRelevantChunkGroups>,
 );
 
 /// The chunk groups by index, in index order. A keyed cell, so a reader of one chunk group (e.g.
@@ -236,10 +265,12 @@ pub fn chunk_group_at(chunk_groups: &[ChunkGroup], index: usize) -> Result<&Chun
 pub struct ChunkGroupInfo {
     pub module_chunk_groups: ResolvedVc<ModuleToChunkGroups>,
     /// For each async module, the chunk groups that contain its async loader.
-    pub async_loader_chunk_groups: ResolvedVc<ModuleToChunkGroups>,
+    pub async_loader_chunk_groups: ResolvedVc<AsyncLoaderToChunkGroups>,
     /// For each async module, the parts of an availability that chunking its async chunk group
     /// can observe. See [`AsyncLoaderRelevantChunkGroups`].
     pub async_loader_relevant_chunk_groups: ResolvedVc<AsyncLoaderRelevantChunkGroupsMap>,
+    /// Chunk group membership of the page and each isolated runtime that reaches named imports.
+    pub runtime_chunk_groups: ResolvedVc<RuntimeChunkGroups>,
     /// The chunk groups by index, see [`ChunkGroupsByIndex`]. Read one chunk group with
     /// [`Vc::get`] (or [`ChunkGroupInfo::get_chunk_group`]) to depend only on that group.
     pub chunk_groups: ResolvedVc<ChunkGroupsByIndex>,
@@ -290,8 +321,13 @@ impl ChunkGroupInfo {
     /// from it with [`Vc::get`] to depend only on that module rather than on all of
     /// [`ChunkGroupInfo`].
     #[turbo_tasks::function]
-    pub fn async_loader_chunk_groups(&self) -> Vc<ModuleToChunkGroups> {
+    pub fn async_loader_chunk_groups(&self) -> Vc<AsyncLoaderToChunkGroups> {
         *self.async_loader_chunk_groups
+    }
+
+    #[turbo_tasks::function]
+    pub fn runtime_chunk_groups(&self) -> Vc<RuntimeChunkGroups> {
+        *self.runtime_chunk_groups
     }
 
     /// The chunk groups as a keyed `Vec` (keyed by index), see [`ChunkGroupsByIndex`].
@@ -365,40 +401,47 @@ impl ChunkGroupInfo {
         Ok(Vc::cell(result))
     }
 
-    /// Returns the indices of the chunk groups containing loaders of `module`, including their
-    /// transitive importers across async boundaries. Non-async groups terminate a path; an async
-    /// cycle is visited only once.
-    ///
-    /// Only depends on the entries it visits, not on the whole [`ChunkGroupInfo`].
+    /// All groups that register a loader of this async group, including transitive importers.
+    /// Group identity distinguishes different names on the same target. A named group in a worker
+    /// follows only loaders in that worker, even if a common importer occurs in the page too.
     #[turbo_tasks::function]
     pub async fn get_async_loader_ancestor_chunk_groups(
         self: Vc<Self>,
-        module: ResolvedVc<Box<dyn Module>>,
+        group_index: u32,
     ) -> Result<Vc<ChunkGroupIndices>> {
         let loaders = self.async_loader_chunk_groups().keyed_reader().await?;
         let chunk_groups = self.chunk_groups().keyed_reader().await?;
-        let mut pending = vec![module];
+        let runtimes = self.runtime_chunk_groups().keyed_reader().await?;
+        let mut pending = vec![(group_index, None)];
         let mut visited = FxHashSet::default();
-        let mut groups = FxIndexSet::default();
-        while let Some(module) = pending.pop() {
-            if !visited.insert(module) {
+        let mut ancestors = FxIndexSet::default();
+        while let Some((index, runtime)) = pending.pop() {
+            if !visited.insert((index, runtime)) {
                 continue;
             }
-            if let Some(indices) = loaders.get(&module) {
-                for index in indices.iter() {
-                    if !groups.insert(index) {
-                        continue;
-                    }
-                    let chunk_group = keyed_chunk_group_at(&chunk_groups, index as usize)?;
-                    if let ChunkGroup::Async(parent_module) = chunk_group {
-                        pending.push(*parent_module);
+            let chunk_group = keyed_chunk_group_at(&chunk_groups, index as usize)?;
+            let (entries, name, runtime) = match chunk_group {
+                ChunkGroup::Async(module) => (std::slice::from_ref(module), None, runtime),
+                ChunkGroup::NamedAsync {
+                    entries,
+                    group,
+                    isolated_root,
+                } => (entries.as_slice(), Some(group), Some(*isolated_root)),
+                _ => continue,
+            };
+            let allowed = runtime.and_then(|root| runtimes.get(&root));
+            for entry in entries {
+                if let Some(indices) = loaders.get(&(*entry, name.cloned())) {
+                    for parent in indices.iter() {
+                        if allowed.is_none_or(|groups| groups.contains(parent)) {
+                            ancestors.insert(parent);
+                            pending.push((parent, runtime));
+                        }
                     }
                 }
             }
         }
-        drop(chunk_groups);
-        drop(loaders);
-        Ok(Vc::cell(groups.into_iter().collect()))
+        Ok(Vc::cell(ancestors.into_iter().collect()))
     }
 
     /// Returns the shared merged chunk group with `merge_tag` that `parent` is the parent of, if
@@ -566,6 +609,12 @@ pub enum ChunkGroup {
     Entry(Vec<ResolvedVc<Box<dyn Module>>>),
     /// An async chunk group. Corresponds to an incoming [ChunkingType::Async] reference
     Async(ResolvedVc<Box<dyn Module>>),
+    /// The targets of dynamic imports with the same name in one compilation layer.
+    NamedAsync {
+        group: NamedAsyncGroup,
+        isolated_root: Option<ResolvedVc<Box<dyn Module>>>,
+        entries: Vec<ResolvedVc<Box<dyn Module>>>,
+    },
     /// An isolated chunk group. Corresponds to an incoming [ChunkingType::Isolated] reference with
     /// `merge_tag: None`
     Isolated(ResolvedVc<Box<dyn Module>>),
@@ -613,6 +662,7 @@ impl ChunkGroup {
             | ChunkGroup::Shared(e)
             | ChunkGroup::Collected(e) => Either::Left(std::iter::once(*e)),
             ChunkGroup::Entry(entries)
+            | ChunkGroup::NamedAsync { entries, .. }
             | ChunkGroup::IsolatedMerged { entries, .. }
             | ChunkGroup::SharedMultiple(entries)
             | ChunkGroup::SharedMerged { entries, .. } => Either::Right(entries.iter().copied()),
@@ -629,6 +679,14 @@ impl ChunkGroup {
         match self {
             ChunkGroup::Entry(entries) => ChunkGroupKey::Entry(entries.clone()),
             ChunkGroup::Async(module) => ChunkGroupKey::Async(*module),
+            ChunkGroup::NamedAsync {
+                group,
+                isolated_root,
+                ..
+            } => ChunkGroupKey::NamedAsync {
+                group: group.clone(),
+                isolated_root: *isolated_root,
+            },
             ChunkGroup::Isolated(module) => ChunkGroupKey::Isolated(*module),
             ChunkGroup::IsolatedMerged {
                 parent, merge_tag, ..
@@ -655,6 +713,7 @@ impl ChunkGroup {
             | ChunkGroup::Shared(_)
             | ChunkGroup::Collected(_) => 1,
             ChunkGroup::Entry(entries)
+            | ChunkGroup::NamedAsync { entries, .. }
             | ChunkGroup::IsolatedMerged { entries, .. }
             | ChunkGroup::SharedMultiple(entries)
             | ChunkGroup::SharedMerged { entries, .. } => entries.len(),
@@ -671,6 +730,7 @@ impl ChunkGroup {
                     .try_join()
                     .await?
             ),
+            ChunkGroup::NamedAsync { group, .. } => format!("ChunkGroup::NamedAsync({group:?})"),
             ChunkGroup::Async(entry) => turbofmt!("ChunkGroup::Async({:?})", entry.ident())
                 .await?
                 .to_string(),
@@ -735,6 +795,10 @@ impl ChunkGroup {
 pub enum ChunkGroupKey {
     Entry(Vec<ResolvedVc<Box<dyn Module>>>),
     Async(ResolvedVc<Box<dyn Module>>),
+    NamedAsync {
+        group: NamedAsyncGroup,
+        isolated_root: Option<ResolvedVc<Box<dyn Module>>>,
+    },
     Isolated(ResolvedVc<Box<dyn Module>>),
     IsolatedMerged {
         parent: ChunkGroupId,
@@ -776,6 +840,16 @@ impl ChunkGroupKey {
                     .try_join()
                     .await?
             ),
+            ChunkGroupKey::NamedAsync {
+                group,
+                isolated_root,
+            } => {
+                let root = match isolated_root {
+                    Some(root) => Some(root.ident_string().owned().await?),
+                    None => None,
+                };
+                format!("NamedAsync({group:?}, {root:?})")
+            }
             ChunkGroupKey::Async(module) => {
                 turbofmt!("Async({:?})", module.ident()).await?.to_string()
             }
@@ -855,6 +929,161 @@ impl Deref for ChunkGroupId {
     }
 }
 
+type RuntimeRoot = Option<ResolvedVc<Box<dyn Module>>>;
+// Most modules run in one or two runtimes. Keep those memberships inline during analysis.
+type RuntimeMembership = Bitset<SmallVec<[usize; 1]>>;
+
+enum NamedAsyncRealms {
+    Main,
+    Isolated {
+        roots: FxIndexSet<RuntimeRoot>,
+        memberships: FxHashMap<ResolvedVc<Box<dyn Module>>, RuntimeMembership>,
+    },
+}
+
+impl NamedAsyncRealms {
+    fn roots_for(
+        &self,
+        module: ResolvedVc<Box<dyn Module>>,
+    ) -> Result<impl Iterator<Item = RuntimeRoot> + '_> {
+        Ok(match self {
+            Self::Main => Either::Left(std::iter::once(None)),
+            Self::Isolated { roots, memberships } => Either::Right(
+                memberships
+                    .get(&module)
+                    .context("Runtime of named async importer not found")?
+                    .iter()
+                    .map(|index| roots[index as usize]),
+            ),
+        })
+    }
+}
+
+/// A worker and its creator can compile modules in the same layer and graph, but register their
+/// factories in separate runtimes. Follow the graph from every entry, resetting the runtime at
+/// an isolated root. A shared importer can therefore belong to both the worker and the page.
+fn compute_named_async_realms(
+    graph: &ModuleGraph,
+    entries: &[&ChunkGroupEntry],
+    ranks: &FxHashMap<ResolvedVc<Box<dyn Module>>, usize>,
+) -> Result<NamedAsyncRealms> {
+    // A graph without isolated edges needs no per-module memberships. Read its edge weights
+    // directly to avoid a second graph traversal for ordinary applications with named imports.
+    if !entries
+        .iter()
+        .any(|entry| matches!(entry, ChunkGroupEntry::Isolated(_)))
+        && !graph.graphs.iter().any(|graph| {
+            graph.graph.edge_weights().any(|edge| {
+                matches!(
+                    edge.chunking_type,
+                    ChunkingType::Isolated {
+                        merge_tag: None,
+                        ..
+                    }
+                )
+            })
+        })
+    {
+        return Ok(NamedAsyncRealms::Main);
+    }
+    let mut memberships = FxHashMap::<_, RuntimeMembership>::default();
+    let mut roots = FxIndexSet::default();
+    let mut entry_realms = FxIndexMap::<_, RuntimeMembership>::default();
+    for entry in entries {
+        for module in entry.entries() {
+            let root = matches!(entry, ChunkGroupEntry::Isolated(_)).then_some(module);
+            let (index, _) = roots.insert_full(root);
+            entry_realms.entry(module).or_default().insert(index as u32);
+        }
+    }
+    graph.traverse_edges_fixed_point_with_priority(
+        entry_realms
+            .keys()
+            .map(|module| {
+                Ok((
+                    *module,
+                    Reverse(
+                        *ranks
+                            .get(module)
+                            .context("Runtime entry module rank not found")?,
+                    ),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?,
+        &mut memberships,
+        |parent, module, _, memberships| {
+            let inherited = match parent {
+                Some((_, reference, _))
+                    if matches!(
+                        reference.chunking_type,
+                        ChunkingType::Isolated {
+                            merge_tag: None,
+                            ..
+                        }
+                    ) =>
+                {
+                    let (index, _) = roots.insert_full(Some(module));
+                    RuntimeMembership::from_iter([index as u32])
+                }
+                Some((parent, _, _)) if parent == module => return Ok(GraphTraversalAction::Skip),
+                Some((parent, _, _)) => memberships
+                    .get(&parent)
+                    .context("Runtime of importer not found")?
+                    .clone(),
+                None => entry_realms
+                    .get(&module)
+                    .context("Runtime of entry not found")?
+                    .clone(),
+            };
+            let found = memberships.entry(module).or_default();
+            Ok(if found.union_with(&inherited) {
+                GraphTraversalAction::Continue
+            } else {
+                GraphTraversalAction::Skip
+            })
+        },
+        |module, _| {
+            Ok(Reverse(
+                *ranks
+                    .get(&module)
+                    .context("Runtime module rank not found")?,
+            ))
+        },
+    )?;
+    Ok(NamedAsyncRealms::Isolated { roots, memberships })
+}
+
+/// The module graph can share ordinary async groups between the page and a worker. For importer
+/// ancestry, record which of those groups actually occur in each runtime. The existing graph of
+/// group-to-group edges already includes nested loaders, shared groups and group entries.
+fn groups_in_runtime(
+    root: RuntimeRoot,
+    starts: impl IntoIterator<Item = u32>,
+    groups: &FxIndexMap<ChunkGroupKey, FxIndexSet<ResolvedVc<Box<dyn Module>>>>,
+    children: &FxHashMap<u32, Bitset>,
+) -> Result<Bitset> {
+    let mut reachable = Bitset::new();
+    let mut pending = starts.into_iter().collect::<Vec<_>>();
+    while let Some(index) = pending.pop() {
+        if reachable.contains(index) {
+            continue;
+        }
+        let (group, _) = groups
+            .get_index(index as usize)
+            .context("Runtime chunk group not found")?;
+        match group {
+            ChunkGroupKey::Isolated(module) if Some(*module) != root => continue,
+            ChunkGroupKey::NamedAsync { isolated_root, .. } if *isolated_root != root => continue,
+            _ => {}
+        }
+        reachable.insert(index);
+        if let Some(children) = children.get(&index) {
+            pending.extend(children.iter());
+        }
+    }
+    Ok(reachable)
+}
+
 pub async fn compute_chunk_group_info(
     graph: &ModuleGraph,
     collected_modules: &ReadRef<CollectedModules>,
@@ -877,7 +1106,7 @@ pub async fn compute_chunk_group_info(
         // that module is part of.
         let mut module_chunk_groups: FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset> =
             FxHashMap::default();
-        let mut async_loader_chunk_groups: FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset> =
+        let mut async_loader_chunk_groups: FxHashMap<AsyncLoaderKey<dyn Module>, Bitset> =
             FxHashMap::default();
 
         let module_count = graph
@@ -966,6 +1195,8 @@ pub async fn compute_chunk_group_info(
         // to the chunk groups that chunking it continues into.
         let mut async_references: FxHashSet<AsyncReference> = FxHashSet::default();
         let mut shared_references: FxHashSet<SharedReference> = FxHashSet::default();
+        let mut named_async_realms = None;
+        let mut named_async_isolated_roots = FxIndexSet::default();
 
         let visit_count = graph.traverse_edges_fixed_point_with_priority(
             entries
@@ -991,31 +1222,55 @@ pub async fn compute_chunk_group_info(
                 let chunk_groups = if let Some((parent, ref_data, _)) = parent_info {
                     match &ref_data.chunking_type {
                         ChunkingType::Parallel { .. } => ChunkGroupInheritance::Inherit(parent),
-                        ChunkingType::Async => {
+                        ChunkingType::Async | ChunkingType::NamedAsync(_) => {
+                            let group = ref_data.chunking_type.async_group().cloned();
                             // The async loader for `node` is emitted in every chunk group that
                             // contains the referencing module, so availability checks for async
                             // loaders can use the same bitmap intersection as regular modules.
                             let parent_groups = module_chunk_groups
                                 .get(&parent)
                                 .context("Module chunk group not found")?;
-                            *async_loader_chunk_groups.entry(node).or_default() |= parent_groups;
-                            async_references.insert((parent, node));
-                            ChunkGroupInheritance::ChunkGroup(Either::Left(std::iter::once(
-                                ChunkGroupKey::Async(node),
-                            )))
+                            *async_loader_chunk_groups
+                                .entry((node, group.clone()))
+                                .or_default() |= parent_groups;
+                            let keys: SmallVec<[ChunkGroupKey; 1]> = if let Some(group) = group {
+                                // Compute this lazily so ordinary builds do not traverse the graph
+                                // again.
+                                let realms = match &named_async_realms {
+                                    Some(realms) => realms,
+                                    None => named_async_realms.insert(compute_named_async_realms(
+                                        graph,
+                                        &entries,
+                                        module_rank,
+                                    )?),
+                                };
+                                realms
+                                    .roots_for(parent)?
+                                    .map(|isolated_root| {
+                                        named_async_isolated_roots.extend(isolated_root);
+                                        ChunkGroupKey::NamedAsync {
+                                            group: group.clone(),
+                                            isolated_root,
+                                        }
+                                    })
+                                    .collect()
+                            } else {
+                                smallvec![ChunkGroupKey::Async(node)]
+                            };
+                            ChunkGroupInheritance::ChunkGroup(Either::Left(keys.into_iter()))
                         }
                         ChunkingType::Isolated {
                             merge_tag: None, ..
-                        } => ChunkGroupInheritance::ChunkGroup(Either::Left(std::iter::once(
-                            ChunkGroupKey::Isolated(node),
-                        ))),
+                        } => ChunkGroupInheritance::ChunkGroup(Either::Left(
+                            smallvec![ChunkGroupKey::Isolated(node)].into_iter(),
+                        )),
                         ChunkingType::Shared {
                             merge_tag: None, ..
                         } => {
                             shared_references.insert((parent, node, None));
-                            ChunkGroupInheritance::ChunkGroup(Either::Left(std::iter::once(
-                                ChunkGroupKey::Shared(node),
-                            )))
+                            ChunkGroupInheritance::ChunkGroup(Either::Left(
+                                smallvec![ChunkGroupKey::Shared(node)].into_iter(),
+                            ))
                         }
                         ChunkingType::Isolated {
                             merge_tag: Some(merge_tag),
@@ -1060,9 +1315,9 @@ pub async fn compute_chunk_group_info(
                         } => {
                             // TODO ideally this would get the chunk group bitset of the parent
                             // ChunkGroup::Entry
-                            ChunkGroupInheritance::ChunkGroup(Either::Left(std::iter::once(
-                                ChunkGroupKey::Collected(node),
-                            )))
+                            ChunkGroupInheritance::ChunkGroup(Either::Left(
+                                smallvec![ChunkGroupKey::Collected(node)].into_iter(),
+                            ))
                         }
                         ChunkingType::Collected { .. } => {
                             // These only exist in the module_batches graph.
@@ -1078,13 +1333,15 @@ pub async fn compute_chunk_group_info(
                         }
                     }
                 } else {
-                    ChunkGroupInheritance::ChunkGroup(Either::Left(std::iter::once(
-                        // TODO remove clone
-                        entry_chunk_group_keys
-                            .get(&node)
-                            .context("Module chunk group not found")?
-                            .clone(),
-                    )))
+                    ChunkGroupInheritance::ChunkGroup(Either::Left(
+                        smallvec![
+                            entry_chunk_group_keys
+                                .get(&node)
+                                .context("Module chunk group not found")?
+                                .clone()
+                        ]
+                        .into_iter(),
+                    ))
                 };
 
                 Ok(match chunk_groups {
@@ -1097,10 +1354,16 @@ pub async fn compute_chunk_group_info(
                                 | ChunkGroupKey::SharedMerged { parent, .. } => Some(parent.0),
                                 _ => None,
                             };
+                            let collects_entries = merged_parent.is_some()
+                                || matches!(chunk_group, ChunkGroupKey::NamedAsync { .. });
+                            let is_async = matches!(
+                                chunk_group,
+                                ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. }
+                            );
                             let id = match chunk_groups_map.entry(chunk_group) {
                                 Entry::Occupied(mut e) => {
                                     let id = e.index() as u32;
-                                    if merged_parent.is_some() {
+                                    if collects_entries {
                                         e.get_mut().insert(node);
                                     }
                                     id
@@ -1108,13 +1371,16 @@ pub async fn compute_chunk_group_info(
                                 Entry::Vacant(e) => {
                                     let id = e.index() as u32;
                                     let mut set = FxIndexSet::default();
-                                    if merged_parent.is_some() {
+                                    if collects_entries {
                                         set.insert(node);
                                     }
                                     e.insert(set);
                                     id
                                 }
                             };
+                            if is_async && let Some((parent, _, _)) = parent_info {
+                                async_references.insert((parent, node, id));
+                            }
                             // Record heuristics-inheritance edges into this chunk group: merged
                             // groups inherit from their specific parent group; all other groups
                             // inherit from every chunk group of the referencing module.
@@ -1186,6 +1452,21 @@ pub async fn compute_chunk_group_info(
             },
         )?;
 
+        // Independent import sites can discover group entries in different orders after edits.
+        // Keep both production chunk contents and style ordering stable across rebuilds.
+        if named_async_realms.is_some() {
+            for (key, entries) in &mut chunk_groups_map {
+                if matches!(key, ChunkGroupKey::NamedAsync { .. }) && entries.len() > 1 {
+                    let mut ordered = entries
+                        .iter()
+                        .map(async |&module| Ok((module.ident_string().owned().await?, module)))
+                        .try_join()
+                        .await?;
+                    ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                    *entries = ordered.into_iter().map(|(_, module)| module).collect();
+                }
+            }
+        }
         span.record("visit_count", visit_count);
         span.record("chunk_group_count", chunk_groups_map.len());
 
@@ -1285,6 +1566,32 @@ pub async fn compute_chunk_group_info(
             }
         }
 
+        // Same-layer page/worker ancestry only needs disambiguation when a worker uses names.
+        let mut runtime_chunk_groups = FxHashMap::default();
+        if !named_async_isolated_roots.is_empty() {
+            let starts = entry_chunk_group_keys
+                .values()
+                .filter_map(|key| chunk_groups_map.get_index_of(key).map(|i| i as u32));
+            runtime_chunk_groups.insert(
+                None,
+                groups_in_runtime(None, starts, &chunk_groups_map, &inherits_from)?,
+            );
+            for root in named_async_isolated_roots {
+                let index = chunk_groups_map
+                    .get_index_of(&ChunkGroupKey::Isolated(root))
+                    .context("Named async worker root not found")?;
+                runtime_chunk_groups.insert(
+                    Some(root),
+                    groups_in_runtime(
+                        Some(root),
+                        [index as u32],
+                        &chunk_groups_map,
+                        &inherits_from,
+                    )?,
+                );
+            }
+        }
+
         let async_loader_relevant_chunk_groups = compute_async_loader_relevant_chunk_groups(
             &chunk_groups_map,
             &module_chunk_groups,
@@ -1302,6 +1609,7 @@ pub async fn compute_chunk_group_info(
 
         Ok(ChunkGroupInfo {
             module_chunk_groups: ResolvedVc::cell(module_chunk_groups),
+            runtime_chunk_groups: ResolvedVc::cell(runtime_chunk_groups),
             async_loader_chunk_groups: ResolvedVc::cell(async_loader_chunk_groups),
             async_loader_relevant_chunk_groups: ResolvedVc::cell(
                 async_loader_relevant_chunk_groups,
@@ -1325,6 +1633,14 @@ pub async fn compute_chunk_group_info(
                     .map(|(k, merged_entries)| match k {
                         ChunkGroupKey::Entry(entries) => ChunkGroup::Entry(entries),
                         ChunkGroupKey::Async(module) => ChunkGroup::Async(module),
+                        ChunkGroupKey::NamedAsync {
+                            group,
+                            isolated_root,
+                        } => ChunkGroup::NamedAsync {
+                            group,
+                            isolated_root,
+                            entries: merged_entries.into_iter().collect(),
+                        },
                         ChunkGroupKey::Collected(module) => ChunkGroup::Collected(module),
                         ChunkGroupKey::Isolated(module) => ChunkGroup::Isolated(module),
                         ChunkGroupKey::IsolatedMerged { parent, merge_tag } => {
@@ -1355,8 +1671,12 @@ pub async fn compute_chunk_group_info(
     .await
 }
 
-/// An async reference: `(referencing module, referenced module)`.
-type AsyncReference = (ResolvedVc<Box<dyn Module>>, ResolvedVc<Box<dyn Module>>);
+/// The referenced target's loader is registered in the parent's chunk and loads this group.
+type AsyncReference = (
+    ResolvedVc<Box<dyn Module>>,
+    ResolvedVc<Box<dyn Module>>,
+    u32,
+);
 
 /// A shared reference: `(referencing module, referenced module, merge tag)`.
 type SharedReference = (
@@ -1402,11 +1722,11 @@ type SharedReference = (
 fn compute_async_loader_relevant_chunk_groups<'a>(
     chunk_groups_map: &FxIndexMap<ChunkGroupKey, FxIndexSet<ResolvedVc<Box<dyn Module>>>>,
     module_chunk_groups: &'a FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset>,
-    async_loader_chunk_groups: &'a FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset>,
+    async_loader_chunk_groups: &'a FxHashMap<AsyncLoaderKey<dyn Module>, Bitset>,
     async_references: &FxHashSet<AsyncReference>,
     shared_references: &FxHashSet<SharedReference>,
     collected_modules: &ReadRef<CollectedModules>,
-) -> Result<FxHashMap<ResolvedVc<Box<dyn Module>>, AsyncLoaderRelevantChunkGroups>> {
+) -> Result<FxHashMap<ChunkGroupKey, AsyncLoaderRelevantChunkGroups>> {
     let _span = tracing::info_span!("compute async loader relevant chunk groups").entered();
 
     let index_of = |key: &ChunkGroupKey| chunk_groups_map.get_index_of(key).map(|i| i as u32);
@@ -1429,9 +1749,16 @@ fn compute_async_loader_relevant_chunk_groups<'a>(
     // The async chunk groups of activatable modules. The closure stops at them: they get no
     // outgoing edges and no loader sets.
     let activatable = chunk_groups_map
-        .keys()
+        .iter()
         .enumerate()
-        .filter_map(|(index, key)| match key {
+        .filter_map(|(index, (key, entries))| match key {
+            ChunkGroupKey::NamedAsync { .. }
+                if entries.iter().any(|module| {
+                    ResolvedVc::try_downcast::<Box<dyn ActivatableModule>>(*module).is_some()
+                }) =>
+            {
+                Some(index as u32)
+            }
             ChunkGroupKey::Async(module)
                 if ResolvedVc::try_downcast::<Box<dyn ActivatableModule>>(*module).is_some() =>
             {
@@ -1456,15 +1783,20 @@ fn compute_async_loader_relevant_chunk_groups<'a>(
     let mut loader_sets: FxHashMap<u32, Bitset> = FxHashMap::default();
     let mut has_collecting_module = Bitset::new();
 
-    for (parent, child) in async_references {
-        let target = index_of(&ChunkGroupKey::Async(*child))
-            .context("Async chunk group not found for async reference")?;
+    for &(parent, child, target) in async_references {
+        let (key, _) = chunk_groups_map
+            .get_index(target as usize)
+            .context("Async chunk group is missing")?;
+        let group = match key {
+            ChunkGroupKey::NamedAsync { group, .. } => Some(group.clone()),
+            _ => None,
+        };
         let loader_set = intern(
             async_loader_chunk_groups
-                .get(child)
+                .get(&(child, group))
                 .context("Async loader chunk groups not found for async reference")?,
         );
-        for group in outside_activatable(groups_of(parent)?) {
+        for group in outside_activatable(groups_of(&parent)?) {
             graph.add_edge(group, target, ());
             loader_sets.entry(group).or_default().insert(loader_set);
         }
@@ -1522,7 +1854,9 @@ fn compute_async_loader_relevant_chunk_groups<'a>(
         .keys()
         .enumerate()
         .filter_map(|(index, key)| match key {
-            ChunkGroupKey::Async(module) => Some((index as u32, *module)),
+            ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. } => {
+                Some((index as u32, key.clone()))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();

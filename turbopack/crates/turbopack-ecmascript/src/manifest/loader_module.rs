@@ -7,7 +7,7 @@ use turbo_tasks::{ResolvedVc, TryJoinIterExt, Vc};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunksData,
-        ModuleChunkItemIdExt,
+        ModuleChunkItemIdExt, NamedAsyncGroup,
     },
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
@@ -18,9 +18,10 @@ use turbopack_core::{
 
 use super::chunk_asset::ManifestAsyncModule;
 use crate::{
+    async_chunk::{AsyncChunkGroup, loader_ident},
     chunk::{
-        EcmascriptChunkItemContent, EcmascriptChunkPlaceable, EcmascriptExports,
-        data::EcmascriptChunkData, ecmascript_chunk_item,
+        EcmascriptChunkItemContent, EcmascriptChunkItemOptions, EcmascriptChunkPlaceable,
+        EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
     },
     runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_REQUIRE},
     utils::{StringifyJs, StringifyModuleId},
@@ -45,13 +46,17 @@ static MODIFIER: RcStr = rcstr!("loader");
 #[turbo_tasks::value]
 pub struct ManifestLoaderModule {
     pub manifest: ResolvedVc<ManifestAsyncModule>,
+    pub inner: ResolvedVc<Box<dyn ChunkableModule>>,
 }
 
 #[turbo_tasks::value_impl]
 impl ManifestLoaderModule {
     #[turbo_tasks::function]
-    pub fn new(manifest: ResolvedVc<ManifestAsyncModule>) -> Vc<Self> {
-        Self::cell(ManifestLoaderModule { manifest })
+    pub fn new(
+        manifest: ResolvedVc<ManifestAsyncModule>,
+        inner: ResolvedVc<Box<dyn ChunkableModule>>,
+    ) -> Vc<Self> {
+        Self::cell(ManifestLoaderModule { manifest, inner })
     }
 
     #[turbo_tasks::function]
@@ -66,13 +71,11 @@ impl ManifestLoaderModule {
     }
 
     #[turbo_tasks::function]
-    pub async fn asset_ident_for(module: Vc<Box<dyn ChunkableModule>>) -> Result<Vc<AssetIdent>> {
-        Ok(module
-            .ident()
-            .owned()
-            .await?
-            .with_modifier(MODIFIER.clone())
-            .into_vc())
+    pub async fn asset_ident_for(
+        module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
+    ) -> Result<Vc<AssetIdent>> {
+        loader_ident(module, group.as_ref(), MODIFIER.clone()).await
     }
 }
 
@@ -80,13 +83,11 @@ impl ManifestLoaderModule {
 impl Module for ManifestLoaderModule {
     #[turbo_tasks::function]
     async fn ident(&self) -> Result<Vc<AssetIdent>> {
-        Ok(self
-            .manifest
-            .module_ident()
-            .owned()
-            .await?
-            .with_modifier(MODIFIER.clone())
-            .into_vc())
+        let group = match &self.manifest.await?.group {
+            AsyncChunkGroup::Module(_) => None,
+            AsyncChunkGroup::Named(group) => Some(group.clone()),
+        };
+        Ok(Self::asset_ident_for(*self.inner, group))
     }
 
     #[turbo_tasks::function]
@@ -127,11 +128,40 @@ impl EcmascriptChunkPlaceable for ManifestLoaderModule {
     #[turbo_tasks::function]
     async fn chunk_item_content(
         self: Vc<Self>,
-        _chunking_context: Vc<Box<dyn ChunkingContext>>,
+        chunking_context: Vc<Box<dyn ChunkingContext>>,
         _module_graph: Vc<ModuleGraph>,
         _async_module_info: Option<Vc<AsyncModuleInfo>>,
         _estimated: bool,
     ) -> Result<Vc<EcmascriptChunkItemContent>> {
+        let supports_arrow_functions = *chunking_context
+            .environment()
+            .runtime_versions()
+            .supports_arrow_functions()
+            .await?;
+        let options = EcmascriptChunkItemOptions {
+            supports_arrow_functions,
+            ..Default::default()
+        };
+        let parent_import_function = if supports_arrow_functions {
+            "(parentImport) => {"
+        } else {
+            "function(parentImport) {"
+        };
+        let no_args_function = if supports_arrow_functions {
+            "() => {"
+        } else {
+            "function() {"
+        };
+        let chunks_function = if supports_arrow_functions {
+            "(chunks) => {"
+        } else {
+            "function(chunks) {"
+        };
+        let load_chunk_function = if supports_arrow_functions {
+            format!("(chunk) => {TURBOPACK_LOAD}(chunk)")
+        } else {
+            format!("function(chunk) {{ return {TURBOPACK_LOAD}(chunk); }}")
+        };
         let this = self.await?;
         let mut code = Vec::new();
 
@@ -145,9 +175,8 @@ impl EcmascriptChunkPlaceable for ManifestLoaderModule {
 
         // We also need the id of the module that we're actually trying to
         // dynamically import.
-        let placeable =
-            ResolvedVc::try_downcast::<Box<dyn EcmascriptChunkPlaceable>>(manifest.inner)
-                .ok_or_else(|| anyhow!("asset is not placeable in ecmascript chunk"))?;
+        let placeable = ResolvedVc::try_downcast::<Box<dyn EcmascriptChunkPlaceable>>(this.inner)
+            .ok_or_else(|| anyhow!("asset is not placeable in ecmascript chunk"))?;
         let dynamic_id = placeable.chunk_item_id(*manifest.chunking_context).await?;
 
         if chunks_server_data.is_empty() {
@@ -186,12 +215,12 @@ impl EcmascriptChunkPlaceable for ManifestLoaderModule {
         writedoc!(
             code,
             r#"
-                {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                    return Promise.all({chunks_server_data}.map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{
+                {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                    return Promise.all({chunks_server_data}.map({load_chunk_function})).then({no_args_function}
                         return {TURBOPACK_REQUIRE}({item_id});
-                    }}).then((chunks) => {{
-                        return Promise.all(chunks.map((chunk) => {TURBOPACK_LOAD}(chunk)));
-                    }}).then(() => {{
+                    }}).then({chunks_function}
+                        return Promise.all(chunks.map({load_chunk_function}));
+                    }}).then({no_args_function}
                         return parentImport({dynamic_id});
                     }});
                 }});
@@ -208,6 +237,7 @@ impl EcmascriptChunkPlaceable for ManifestLoaderModule {
 
         Ok(EcmascriptChunkItemContent {
             inner_code: code.into(),
+            options,
             ..Default::default()
         }
         .cell())
@@ -236,12 +266,10 @@ impl EcmascriptChunkPlaceable for ManifestLoaderModule {
 impl ManifestLoaderModule {
     #[turbo_tasks::function]
     pub async fn content_ident(&self) -> Result<Vc<AssetIdent>> {
-        Ok(self
-            .manifest
-            .content_ident()
-            .owned()
-            .await?
-            .with_modifier(MODIFIER.clone())
-            .into_vc())
+        let mut ident = self.manifest.content_ident().owned().await?;
+        if matches!(self.manifest.await?.group, AsyncChunkGroup::Named(_)) {
+            ident = ident.with_asset(rcstr!("target"), self.inner.ident().to_resolved().await?);
+        }
+        Ok(ident.with_modifier(MODIFIER.clone()).into_vc())
     }
 }

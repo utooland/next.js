@@ -5,18 +5,16 @@ use turbo_tasks::{ResolvedVc, TryJoinIterExt, Vc};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunkingContextExt,
-        ChunksData, HmrChunkListSource, availability_info::AvailabilityInfo,
+        ChunksData, HmrChunkListSource, NamedAsyncGroup, availability_info::AvailabilityInfo,
     },
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
-    module_graph::{
-        ModuleGraph, chunk_group_info::ChunkGroupKey, module_batch::ChunkableModuleOrBatch,
-    },
+    module_graph::ModuleGraph,
     output::{OutputAssets, OutputAssetsWithReferenced},
 };
 
 use crate::{
-    async_chunk::proxy::LazyCompilationProxyModule,
+    async_chunk::{AsyncChunkGroup, proxy::LazyCompilationProxyModule},
     chunk::{
         EcmascriptChunkItemContent, EcmascriptChunkPlaceable, EcmascriptExports,
         data::EcmascriptChunkData, ecmascript_chunk_item,
@@ -38,7 +36,7 @@ use crate::{
 /// import appears in.
 #[turbo_tasks::value(shared)]
 pub struct ManifestAsyncModule {
-    pub inner: ResolvedVc<Box<dyn ChunkableModule>>,
+    pub group: AsyncChunkGroup,
     pub module_graph: ResolvedVc<ModuleGraph>,
     pub chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
     pub availability_info: AvailabilityInfo,
@@ -52,9 +50,27 @@ impl ManifestAsyncModule {
         module_graph: ResolvedVc<ModuleGraph>,
         chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
+    ) -> Vc<Self> {
+        Self::for_group(
+            AsyncChunkGroup::new(module, group),
+            *module_graph,
+            *chunking_context,
+            availability_info,
+        )
+    }
+
+    // The target returned by import() belongs to the loader. All members of a named group
+    // must share one manifest module and one standalone manifest chunk.
+    #[turbo_tasks::function]
+    fn for_group(
+        group: AsyncChunkGroup,
+        module_graph: ResolvedVc<ModuleGraph>,
+        chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
+        availability_info: AvailabilityInfo,
     ) -> Vc<Self> {
         Self::cell(ManifestAsyncModule {
-            inner: module,
+            group,
             module_graph,
             chunking_context,
             availability_info,
@@ -62,13 +78,15 @@ impl ManifestAsyncModule {
     }
 
     #[turbo_tasks::function]
-    pub(super) fn chunk_group(&self) -> Vc<OutputAssetsWithReferenced> {
-        self.chunking_context.chunk_group_assets(
-            self.inner.ident(),
-            ChunkGroupKey::Async(ResolvedVc::upcast(self.inner)),
+    pub(super) async fn chunk_group(&self) -> Result<Vc<OutputAssetsWithReferenced>> {
+        Ok(self.chunking_context.chunk_group_assets(
+            self.group
+                .ident(self.chunking_context, self.availability_info)
+                .await?,
+            self.group.key(self.availability_info),
             *self.module_graph,
             self.availability_info,
-        )
+        ))
     }
 
     #[turbo_tasks::function]
@@ -76,18 +94,14 @@ impl ManifestAsyncModule {
         self: ResolvedVc<Self>,
     ) -> Result<Vc<OutputAssetsWithReferenced>> {
         let this = self.await?;
-        let inner_module = ResolvedVc::upcast(this.inner);
-        let batches = this
-            .module_graph
-            .module_batches(this.chunking_context.batching_config())
-            .await?;
-        let module_or_batch = batches.get_entry(inner_module).await?;
-        if let Some(chunkable_module_or_batch) =
-            ChunkableModuleOrBatch::from_module_or_batch(module_or_batch)
-            && this
-                .availability_info
-                .is_available(this.module_graph, chunkable_module_or_batch)
-                .await?
+        if this
+            .group
+            .is_available(
+                this.module_graph,
+                this.chunking_context,
+                this.availability_info,
+            )
+            .await?
         {
             return Ok(OutputAssetsWithReferenced {
                 assets: ResolvedVc::cell(vec![]),
@@ -135,11 +149,6 @@ impl ManifestAsyncModule {
         ))
     }
 
-    #[turbo_tasks::function]
-    pub fn module_ident(&self) -> Vc<AssetIdent> {
-        self.inner.ident()
-    }
-
     /// The content ident of the manifest chunk item, which names the standalone manifest chunk.
     ///
     /// It is based on this module's own ident, not the inner module's: the chunk that holds the
@@ -179,8 +188,9 @@ impl Module for ManifestAsyncModule {
     #[turbo_tasks::function]
     async fn ident(&self) -> Result<Vc<AssetIdent>> {
         let ident = self
-            .inner
-            .ident()
+            .group
+            .ident(self.chunking_context, self.availability_info)
+            .await?
             .owned()
             .await?
             .with_modifier(rcstr!("manifest chunk"));
@@ -188,8 +198,7 @@ impl Module for ManifestAsyncModule {
         // so the key has to survive into the file name, and the path is the only part of an ident
         // that appears there literally. It must not move to the proxy's own ident, which also
         // names chunks that ship with the entrypoint and would activate the import on page load.
-        let Some(proxy) = ResolvedVc::try_downcast_type::<LazyCompilationProxyModule>(self.inner)
-        else {
+        let Some(proxy) = self.lazy_proxy() else {
             return Ok(ident.into_vc());
         };
         Ok(ident
@@ -272,8 +281,7 @@ impl EcmascriptChunkPlaceable for ManifestAsyncModule {
         module_graph: Vc<ModuleGraph>,
     ) -> Result<Vc<OutputAssetsWithReferenced>> {
         // An unactivated proxy has no references, so the chunk list would name nothing
-        if let Some(proxy) =
-            ResolvedVc::try_downcast_type::<LazyCompilationProxyModule>(self.await?.inner)
+        if let Some(proxy) = self.await?.lazy_proxy()
             && !proxy.await?.is_active_in(module_graph).await?
         {
             return Ok(self.chunk_group());
@@ -283,5 +291,14 @@ impl EcmascriptChunkPlaceable for ManifestAsyncModule {
             .concatenate(OutputAssetsWithReferenced::from_assets(
                 self.hmr_chunk_list(),
             )))
+    }
+}
+
+impl ManifestAsyncModule {
+    fn lazy_proxy(&self) -> Option<ResolvedVc<LazyCompilationProxyModule>> {
+        match self.group {
+            AsyncChunkGroup::Module(module) => ResolvedVc::try_downcast_type(module),
+            AsyncChunkGroup::Named(_) => None,
+        }
     }
 }

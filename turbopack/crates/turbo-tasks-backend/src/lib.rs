@@ -13,9 +13,13 @@ mod utils;
 use std::path::Path;
 
 use anyhow::Result;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_persistence::{CompactConfig, TurboPersistence};
 
-use crate::database::turbo::{self, TurboKeyValueDatabase};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use crate::database::turbo;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use crate::database::turbo::TurboKeyValueDatabase;
 pub use crate::{
     backend::{
         BackendOptions, EvictionMode, GcPassResult, GcStats, StorageMode, TestSnapshotOutcome,
@@ -48,6 +52,7 @@ pub struct BackingStorageOptions {
 /// A database that can't be opened is replaced by an empty one and reported as
 /// [`StartupCacheState::Invalidated`], unless invalidation is disabled (see
 /// `TURBO_ENGINE_SKIP_INVALIDATE_ON_PANIC`), in which case the error is returned.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn turbo_backing_storage(
     base_path: &Path,
     version_info: &GitVersionInfo,
@@ -64,8 +69,18 @@ pub fn turbo_backing_storage(
 /// Creates an in-memory `BackingStorage` to be passed to [`TurboTasksBackend::new`]. Backed by
 /// an empty, read-only [`TurboPersistence`] — reads return `None`, writes are not expected
 /// (callers should set [`BackendOptions::storage_mode`] to `None`).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn noop_backing_storage() -> TurboBackingStorage {
     TurboBackingStorage::new_in_memory(TurboKeyValueDatabase::empty_in_memory())
+}
+
+/// Creates a no-op `BackingStorage` for browser wasm builds.
+///
+/// Browser wasm has no on-disk persistence; callers should set
+/// [`BackendOptions::storage_mode`] to `None`.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn noop_backing_storage() -> TurboBackingStorage {
+    TurboBackingStorage::new_in_memory()
 }
 
 /// Opens a Turbopack persistent cache database at the given base path and performs a full
@@ -74,6 +89,7 @@ pub fn noop_backing_storage() -> TurboBackingStorage {
 ///
 /// The parallel scheduler requires a Tokio runtime. If one is already active (e.g. when called
 /// from a NAPI async function), it is reused. Otherwise a new multi-threaded runtime is created.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn compact_database(
     base_path: &Path,
     version_info: &GitVersionInfo,
@@ -110,6 +126,7 @@ pub fn compact_database(
 }
 
 /// Internals exposed for benchmarks only. Not a stable API.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 #[doc(hidden)]
 pub mod private {
     #[cfg(not(target_family = "wasm"))]

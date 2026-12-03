@@ -7,23 +7,23 @@ use turbo_tasks::{ResolvedVc, TryJoinIterExt, ValueToString, Vc};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunksData,
-        ModuleChunkItemIdExt, OptionChunkGroupResult, availability_info::AvailabilityInfo,
+        ModuleChunkItemIdExt, NamedAsyncGroup, OptionChunkGroupResult,
+        availability_info::AvailabilityInfo,
     },
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
-    module_graph::{
-        ModuleGraph, chunk_group_info::ChunkGroupKey, module_batch::ChunkableModuleOrBatch,
-    },
+    module_graph::ModuleGraph,
     output::OutputAssetsWithReferenced,
     reference::ModuleReferences,
 };
 
+use super::{AsyncChunkGroup, loader_ident};
 use crate::{
     chunk::{
         EcmascriptChunkItemContent, EcmascriptChunkItemOptions, EcmascriptChunkPlaceable,
         EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
     },
-    runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD},
+    runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
     utils::{StringifyJs, StringifyModuleId},
 };
 
@@ -32,6 +32,7 @@ use crate::{
 #[turbo_tasks::value]
 pub struct AsyncLoaderModule {
     pub inner: ResolvedVc<Box<dyn ChunkableModule>>,
+    group: Option<NamedAsyncGroup>,
     pub chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
     pub availability_info: AvailabilityInfo,
 }
@@ -43,22 +44,22 @@ impl AsyncLoaderModule {
         module: ResolvedVc<Box<dyn ChunkableModule>>,
         chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Vc<Self> {
         Self::cell(AsyncLoaderModule {
             inner: module,
+            group,
             chunking_context,
             availability_info,
         })
     }
 
     #[turbo_tasks::function]
-    pub async fn asset_ident_for(module: Vc<Box<dyn ChunkableModule>>) -> Result<Vc<AssetIdent>> {
-        Ok(module
-            .ident()
-            .owned()
-            .await?
-            .with_modifier(rcstr!("async loader"))
-            .into_vc())
+    pub async fn asset_ident_for(
+        module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
+    ) -> Result<Vc<AssetIdent>> {
+        loader_ident(module, group.as_ref(), rcstr!("async loader")).await
     }
 
     /// The chunk group this loader loads, or `None` when `inner` is already available and
@@ -68,25 +69,24 @@ impl AsyncLoaderModule {
         &self,
         module_graph: Vc<ModuleGraph>,
     ) -> Result<Vc<OptionChunkGroupResult>> {
-        let inner_module = ResolvedVc::upcast(self.inner);
-        let batches = module_graph
-            .module_batches(self.chunking_context.batching_config())
-            .await?;
-        let module_or_batch = batches.get_entry(inner_module).await?;
-        if let Some(chunkable_module_or_batch) =
-            ChunkableModuleOrBatch::from_module_or_batch(module_or_batch)
-            && self
-                .availability_info
-                .is_available(module_graph.to_resolved().await?, chunkable_module_or_batch)
-                .await?
+        let group = AsyncChunkGroup::new(self.inner, self.group.clone());
+        if group
+            .is_available(
+                module_graph.to_resolved().await?,
+                self.chunking_context,
+                self.availability_info,
+            )
+            .await?
         {
             return Ok(Vc::cell(None));
         }
         Ok(Vc::cell(Some(
             self.chunking_context
                 .chunk_group(
-                    self.inner.ident(),
-                    smallvec![ChunkGroupKey::Async(inner_module)],
+                    group
+                        .ident(self.chunking_context, self.availability_info)
+                        .await?,
+                    smallvec![group.key(self.availability_info)],
                     module_graph,
                     self.availability_info,
                 )
@@ -133,7 +133,7 @@ impl AsyncLoaderModule {
 impl Module for AsyncLoaderModule {
     #[turbo_tasks::function]
     fn ident(&self) -> Vc<AssetIdent> {
-        Self::asset_ident_for(*self.inner)
+        Self::asset_ident_for(*self.inner, self.group.clone())
     }
 
     #[turbo_tasks::function]
@@ -179,25 +179,56 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
         _async_module_info: Option<Vc<AsyncModuleInfo>>,
         estimated: bool,
     ) -> Result<Vc<EcmascriptChunkItemContent>> {
+        let supports_arrow_functions = *chunking_context
+            .environment()
+            .runtime_versions()
+            .supports_arrow_functions()
+            .await?;
         let options = EcmascriptChunkItemOptions {
-            supports_arrow_functions: *chunking_context
-                .environment()
-                .runtime_versions()
-                .supports_arrow_functions()
-                .await?,
+            supports_arrow_functions,
             ..Default::default()
+        };
+        let hot_module_replacement = *chunking_context.is_hot_module_replacement_enabled().await?;
+        let accept_loader_update = |code: String| {
+            if hot_module_replacement {
+                // Only the generated chunk URLs changed. The runtime looks up this loader by
+                // module ID on every import and tracks the imported module's original parent.
+                format!("{TURBOPACK_MODULE}.hot.accept();\n{code}")
+            } else {
+                code
+            }
+        };
+        let parent_import_function = if supports_arrow_functions {
+            "(parentImport) => {"
+        } else {
+            "function(parentImport) {"
+        };
+        let no_args_function = if supports_arrow_functions {
+            "() => {"
+        } else {
+            "function() {"
+        };
+        let empty_function = if supports_arrow_functions {
+            "() => {}"
+        } else {
+            "function() {}"
+        };
+        let load_chunk_function = if supports_arrow_functions {
+            format!("(chunk) => {TURBOPACK_LOAD}(chunk)")
+        } else {
+            format!("function(chunk) {{ return {TURBOPACK_LOAD}(chunk); }}")
         };
 
         if estimated {
             let code = formatdoc! {
                 r#"
-                    {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                        return Promise.all([].map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{}});
+                    {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                        return Promise.all([].map({load_chunk_function})).then({empty_function});
                     }});
                 "#,
             };
             return Ok(EcmascriptChunkItemContent {
-                inner_code: code.into(),
+                inner_code: accept_loader_update(code).into(),
                 options,
                 ..Default::default()
             }
@@ -226,8 +257,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (Some(id), true) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.resolve().then(() => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.resolve().then({no_args_function}
                                 return parentImport({id});
                             }});
                         }});
@@ -238,8 +269,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (Some(id), false) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.all({chunks:#}.map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.all({chunks:#}.map({load_chunk_function})).then({no_args_function}
                                 return parentImport({id});
                             }});
                         }});
@@ -251,7 +282,7 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (None, true) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
                             return Promise.resolve();
                         }});
                     "#,
@@ -260,8 +291,8 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             (None, false) => {
                 formatdoc! {
                     r#"
-                        {TURBOPACK_EXPORT_VALUE}((parentImport) => {{
-                            return Promise.all({chunks:#}.map((chunk) => {TURBOPACK_LOAD}(chunk))).then(() => {{}});
+                        {TURBOPACK_EXPORT_VALUE}({parent_import_function}
+                            return Promise.all({chunks:#}.map({load_chunk_function})).then({empty_function});
                         }});
                     "#,
                     chunks = StringifyJs(&chunks_data),
@@ -270,7 +301,7 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
         };
 
         Ok(EcmascriptChunkItemContent {
-            inner_code: code.into(),
+            inner_code: accept_loader_update(code).into(),
             options,
             ..Default::default()
         }

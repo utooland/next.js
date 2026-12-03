@@ -41,7 +41,9 @@ use crate::{
         base::{EsmAssetReference, ImportSource, ReferencedAsset, ReferencedAssetIdent},
         mangle::mangled_export_names,
     },
-    runtime_functions::{TURBOPACK_DYNAMIC, TURBOPACK_ESM, TURBOPACK_ESM_REEXPORT},
+    runtime_functions::{
+        TURBOPACK_DYNAMIC, TURBOPACK_ESM, TURBOPACK_ESM_REEXPORT, TURBOPACK_IMPORT,
+    },
     side_effect_optimization::reference::EcmascriptModulePartReference,
     utils::module_id_to_lit,
 };
@@ -1110,6 +1112,28 @@ struct CompactReexports {
     subsume_imports: bool,
 }
 
+fn export_getter(value: Expr, supports_arrow_functions: bool) -> Expr {
+    if supports_arrow_functions {
+        quote!("() => $value" as Expr, value: Expr = value)
+    } else {
+        quote!("function() { return $value; }" as Expr, value: Expr = value)
+    }
+}
+
+fn export_setter(target: AssignTarget, parameter: Ident, supports_arrow_functions: bool) -> Expr {
+    if supports_arrow_functions {
+        quote!("($new) => $target = $new" as Expr,
+            target: AssignTarget = target,
+            new = parameter,
+        )
+    } else {
+        quote!("function($new) { return $target = $new; }" as Expr,
+            target: AssignTarget = target,
+            new = parameter,
+        )
+    }
+}
+
 impl EsmExports {
     pub(crate) async fn code_generation(
         self: Vc<Self>,
@@ -1140,6 +1164,13 @@ impl EsmExports {
             });
         let unused_references =
             UnusedReferencesRead::new(chunking_context, reference_count).await?;
+        // Export registration is generated after source transforms. Its callbacks must obey
+        // the target too, including live bindings in transform helpers and module cycles.
+        let supports_arrow_functions = *chunking_context
+            .environment()
+            .runtime_versions()
+            .supports_arrow_functions()
+            .await?;
 
         if scope_hoisting_context.skip_module_exports() && expanded.dynamic_exports.is_empty() {
             // If the current module is not exposed, no need to generate exports.
@@ -1255,9 +1286,17 @@ impl EsmExports {
                 continue;
             }
             let exprs: ExportBinding = match local {
-                EsmExport::Error => ExportBinding::Getter(quote!(
-                    "(() => { throw new Error(\"Failed binding. See build errors!\"); })" as Expr,
-                )),
+                EsmExport::Error => ExportBinding::Getter(if supports_arrow_functions {
+                    quote!(
+                        "(() => { throw new Error(\"Failed binding. See build errors!\"); })"
+                            as Expr
+                    )
+                } else {
+                    quote!(
+                        "(function() { throw new Error(\"Failed binding. See build errors!\"); })"
+                            as Expr
+                    )
+                }),
                 EsmExport::LocalBinding(name, liveness) => {
                     // TODO ideally, this information would just be stored in
                     // EsmExport::LocalBinding and we wouldn't have to re-correlated this
@@ -1293,15 +1332,15 @@ impl EsmExports {
                         (Liveness::Constant, false) => ExportBinding::Value(Expr::Ident(local)),
                         // If the value might change or we are a circuit breaker we must bind a
                         // getter to avoid capturing the value at the wrong time.
-                        (Liveness::Live, _) | (Liveness::Constant, true) => {
-                            ExportBinding::Getter(quote!("() => $local" as Expr, local = local))
-                        }
+                        (Liveness::Live, _) | (Liveness::Constant, true) => ExportBinding::Getter(
+                            export_getter(local.into(), supports_arrow_functions),
+                        ),
                         (Liveness::Mutable, _) => ExportBinding::GetterSetter(
-                            quote!("() => $local" as Expr, local = local.clone()),
-                            quote!(
-                                "($new) => $local = $new" as Expr,
-                                local: AssignTarget = AssignTarget::Simple(local.into()),
-                                new = Ident::new(format!("new_{name}").into(), DUMMY_SP, ctxt),
+                            export_getter(local.clone().into(), supports_arrow_functions),
+                            export_setter(
+                                AssignTarget::Simple(local.into()),
+                                Ident::new(format!("new_{name}").into(), DUMMY_SP, ctxt),
+                                supports_arrow_functions,
                             ),
                         ),
                     }
@@ -1309,67 +1348,135 @@ impl EsmExports {
                 EsmExport::ImportedBinding(esm_ref, name, mutable) => {
                     let referenced_asset =
                         ReferencedAsset::from_resolve_result(esm_ref.resolve_reference()).await?;
-                    referenced_asset
+                    let ident = referenced_asset
                         .get_ident(chunking_context, Some(name.clone()), scope_hoisting_context)
-                        .await?
-                        .map(|ident| {
-                            let expr = ident.as_expr_individual(DUMMY_SP);
-                            let read_expr = expr.map_either(Expr::from, Expr::from).into_inner();
-                            use crate::references::esm::base::ReferencedAssetIdent;
-                            match &ident {
-                                ReferencedAssetIdent::LocalBinding {ctxt, liveness,.. } => {
-                                    debug_assert!(*mutable == (*liveness == Liveness::Mutable), "If the re-export is mutable, the merged local must be too");
-                                    // If we are re-exporting something but got merged with it we can treat it like a local export
-                                     match (liveness, export_usage_info.is_circuit_breaker) {
-                                        (Liveness::Constant, false) => {
-                                            ExportBinding::Value(read_expr)
-                                        }
-                                        // If the value might change or we are a circuit breaker we must bind a
-                                        // getter to avoid capturing the value at the wrong time.
-                                        (Liveness::Live, _) | (Liveness::Constant, true) => {
-                                            // In the constant case, we could still export as a value if we knew that the module
-                                            // came _before_ us, but we don't at this point.
-                                            ExportBinding::Getter(quote!("() => $local" as Expr, local: Expr = read_expr))
-                                        }
-                                        (Liveness::Mutable, _) => {
-                                            let assign_target = AssignTarget::Simple(
-                                                        ident.as_expr_individual(DUMMY_SP).map_either(|i| SimpleAssignTarget::Ident(i.into()), SimpleAssignTarget::Member).into_inner());
-                                            ExportBinding::GetterSetter(
-                                                quote!("() => $local" as Expr, local: Expr= read_expr.clone()),
-                                                quote!(
-                                                    "($new) => $lhs = $new" as Expr,
-                                                    lhs: AssignTarget = assign_target,
-                                                    new = Ident::new(format!("new_{name}").into(), DUMMY_SP, *ctxt),
-                                                )
-                                            )
-                                        }
+                        .await?;
+                    if let Some(ident) = ident {
+                        let read_expr = match &ident {
+                            ReferencedAssetIdent::Module {
+                                ctxt,
+                                export: Some(export),
+                                import_source:
+                                    ImportSource::Module {
+                                        asset,
+                                        namespace_ident,
+                                    },
+                            } if export_usage_info.is_circuit_breaker => {
+                                let id = asset.chunk_item_id(chunking_context).await?;
+                                let namespace = Ident::new(
+                                    namespace_ident.as_str().into(),
+                                    DUMMY_SP,
+                                    ctxt.unwrap_or_default(),
+                                );
+                                let namespace = if supports_arrow_functions {
+                                    quote!("$namespace ?? $turbopack_import($id)" as Expr,
+                                        namespace = namespace,
+                                        turbopack_import: Expr = TURBOPACK_IMPORT.into(),
+                                        id: Expr = module_id_to_lit(&id),
+                                    )
+                                } else {
+                                    quote!("$namespace == null ? $turbopack_import($id) : $namespace" as Expr,
+                                        namespace = namespace,
+                                        turbopack_import: Expr = TURBOPACK_IMPORT.into(),
+                                        id: Expr = module_id_to_lit(&id),
+                                    )
+                                };
+                                quote!("($namespace)[$export]" as Expr,
+                                    namespace: Expr = namespace,
+                                    export: Expr = Lit::Str(Str {
+                                        span: DUMMY_SP,
+                                        value: export.as_str().into(),
+                                        raw: None,
+                                    }).into(),
+                                )
+                            }
+                            _ => {
+                                let expr = ident.as_expr_individual(DUMMY_SP);
+                                expr.map_either(Expr::from, Expr::from).into_inner()
+                            }
+                        };
+                        match &ident {
+                            ReferencedAssetIdent::LocalBinding { ctxt, liveness, .. } => {
+                                debug_assert!(
+                                    *mutable == (*liveness == Liveness::Mutable),
+                                    "If the re-export is mutable, the merged local must be too"
+                                );
+                                // If we are re-exporting something but got merged with it we can
+                                // treat it like a local export
+                                match (liveness, export_usage_info.is_circuit_breaker) {
+                                    (Liveness::Constant, false) => ExportBinding::Value(read_expr),
+                                    // If the value might change or we are a circuit breaker we must
+                                    // bind a getter to avoid
+                                    // capturing the value at the wrong time.
+                                    (Liveness::Live, _) | (Liveness::Constant, true) => {
+                                        // In the constant case, we could still export as a value if
+                                        // we knew that the module
+                                        // came _before_ us, but we don't at this point.
+                                        ExportBinding::Getter(export_getter(
+                                            read_expr,
+                                            supports_arrow_functions,
+                                        ))
                                     }
-                                },
-                                ReferencedAssetIdent::Module { .. } => {
-                                    // Otherwise we need to bind as a getter to preserve the 'liveness' of the other modules bindings.
-                                    // TODO: If this becomes important it might be faster to use the runtime to copy PropertyDescriptors across modules
-                                    // since that would reduce allocations and optimize access. We could do this by passing the module-id up.
-                                    let getter = quote!("() => $expr" as Expr, expr: Expr = read_expr);
-                                    let assign_target = AssignTarget::Simple(
-                                                    ident.as_expr_individual(DUMMY_SP).map_either(|i| SimpleAssignTarget::Ident(i.into()), SimpleAssignTarget::Member).into_inner());
-                                    if *mutable {
+                                    (Liveness::Mutable, _) => {
+                                        let assign_target = AssignTarget::Simple(
+                                            ident
+                                                .as_expr_individual(DUMMY_SP)
+                                                .map_either(
+                                                    |i| SimpleAssignTarget::Ident(i.into()),
+                                                    SimpleAssignTarget::Member,
+                                                )
+                                                .into_inner(),
+                                        );
                                         ExportBinding::GetterSetter(
-                                            getter,
-                                            quote!(
-                                                "($new) => $lhs = $new" as Expr,
-                                                lhs: AssignTarget = assign_target,
-                                                new = Ident::new(
+                                            export_getter(
+                                                read_expr.clone(),
+                                                supports_arrow_functions,
+                                            ),
+                                            export_setter(
+                                                assign_target,
+                                                Ident::new(
                                                     format!("new_{name}").into(),
                                                     DUMMY_SP,
-                                                    Default::default()
+                                                    *ctxt,
                                                 ),
-                                            ))
-                                    } else {
-                                        ExportBinding::Getter(getter)
+                                                supports_arrow_functions,
+                                            ),
+                                        )
                                     }
                                 }
                             }
-                        }).unwrap_or(ExportBinding::None)
+                            ReferencedAssetIdent::Module { .. } => {
+                                // Otherwise we need to bind as a getter to preserve the 'liveness'
+                                // of the other modules bindings.
+                                // The namespace variable can still be undefined while a cyclic
+                                // dependency is evaluating this getter. In that case, import the
+                                // module directly so we read from its already-created namespace.
+                                let getter =
+                                    export_getter(read_expr.clone(), supports_arrow_functions);
+                                let assign_target =
+                                    AssignTarget::try_from(Box::new(read_expr.clone()))
+                                        .expect("imported binding must be assignable");
+                                if *mutable {
+                                    ExportBinding::GetterSetter(
+                                        getter,
+                                        export_setter(
+                                            assign_target,
+                                            Ident::new(
+                                                format!("new_{name}").into(),
+                                                DUMMY_SP,
+                                                Default::default(),
+                                            ),
+                                            supports_arrow_functions,
+                                        ),
+                                    )
+                                } else {
+                                    ExportBinding::Getter(getter)
+                                }
+                            }
+                        }
+                    } else {
+                        ExportBinding::None
+                    }
                 }
                 EsmExport::ImportedNamespace(esm_ref) => {
                     let referenced_asset =
@@ -1380,9 +1487,9 @@ impl EsmExports {
                         .map(|ident| {
                             let imported = ident.as_expr(DUMMY_SP, false);
                             if export_usage_info.is_circuit_breaker {
-                                ExportBinding::Getter(quote!(
-                                    "(() => $imported)" as Expr,
-                                    imported: Expr = imported
+                                ExportBinding::Getter(export_getter(
+                                    imported,
+                                    supports_arrow_functions,
                                 ))
                             } else {
                                 ExportBinding::Value(imported)

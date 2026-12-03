@@ -2,9 +2,10 @@ use std::future::IntoFuture;
 
 use anyhow::Result;
 use either::Either;
-use turbo_tasks::{ResolvedVc, TryJoinIterExt, Vc};
-use turbopack_core::chunk::{
-    ChunkItem, ChunkItems, ChunkingContext, batch_info, chunking_context::find_emit_option,
+use turbo_tasks::{ReadRef, ResolvedVc, TryJoinIterExt, Vc};
+use turbopack_core::{
+    chunk::{ChunkItem, ChunkItems, ChunkingContext, batch_info},
+    code_builder::Code,
 };
 
 use crate::{
@@ -14,25 +15,59 @@ use crate::{
         batch_group_code_module_ids_and_paths, item_code_module_ids_and_paths,
     },
     emit_options::EcmascriptEmitOptions,
+    minify::minify,
 };
 
-/// The options to minify each ecmascript chunk item with before it is written into a chunk, or
-/// `None` if the chunking context doesn't minify. Chunk items are always minified on their own,
-/// never as part of the assembled chunk. The options are passed to the per-item tasks as a cell, so
-/// they are part of those tasks' cache keys.
+/// How a JavaScript chunk is minified.
+pub enum ChunkMinification {
+    None,
+    PerItem(ResolvedVc<EcmascriptEmitOptions>),
+    WholeChunk(ReadRef<EcmascriptEmitOptions>),
+}
+
+impl ChunkMinification {
+    pub async fn for_chunking_context(
+        chunking_context: Vc<Box<dyn ChunkingContext>>,
+    ) -> Result<Self> {
+        let Some(options) = EcmascriptEmitOptions::for_chunking_context(chunking_context).await?
+        else {
+            return Ok(Self::None);
+        };
+        let value = options.await?;
+        if value.swc_minify_options.is_none() {
+            return Ok(Self::None);
+        }
+        if value.minify_whole_chunk {
+            return Ok(Self::WholeChunk(value));
+        }
+        Ok(Self::PerItem(options.to_resolved().await?))
+    }
+
+    pub fn per_item(&self) -> Option<ResolvedVc<EcmascriptEmitOptions>> {
+        match self {
+            Self::PerItem(options) => Some(*options),
+            Self::None | Self::WholeChunk(_) => None,
+        }
+    }
+
+    pub fn finish_chunk(&self, code: Code, source_maps: bool) -> Result<Code> {
+        if let Self::WholeChunk(options) = self
+            && let Some(swc_options) = &options.swc_minify_options
+        {
+            return minify(code, source_maps, swc_options);
+        }
+        Ok(code)
+    }
+}
+
+/// Options for minifying individual items during sizing and emission. These options are part of
+/// the per-item tasks' cache keys. Whole-chunk minification sizes items before minifying.
 pub async fn chunk_item_minify_options(
     chunking_context: Vc<Box<dyn ChunkingContext>>,
 ) -> Result<Option<ResolvedVc<EcmascriptEmitOptions>>> {
-    // Without `EcmascriptEmitOptions` the default applies, which doesn't minify.
-    let Some(options) =
-        find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options()).await?
-    else {
-        return Ok(None);
-    };
-    if options.await?.swc_minify_options.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(options.to_resolved().await?))
+    Ok(ChunkMinification::for_chunking_context(chunking_context)
+        .await?
+        .per_item())
 }
 
 #[turbo_tasks::value(shared)]

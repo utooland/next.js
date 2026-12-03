@@ -33,7 +33,7 @@ mod process_pool;
 mod source_map;
 pub mod transforms;
 #[cfg(feature = "worker_pool")]
-mod worker_pool;
+pub mod worker_pool;
 // Has no N-API dependency, so it's also tested without the `worker_pool` feature.
 #[cfg(any(
     feature = "worker_pool",

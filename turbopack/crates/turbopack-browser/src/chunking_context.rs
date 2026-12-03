@@ -1,6 +1,10 @@
+use std::{cmp::min, sync::LazyLock};
+
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use auto_hash_map::AutoMap;
+use qstring::QString;
+use regex::Regex;
 use smallvec::{SmallVec, smallvec};
 use tracing::Instrument;
 use turbo_rcstr::{RcStr, rcstr};
@@ -8,21 +12,22 @@ use turbo_tasks::{
     FxIndexSet, ResolvedVc, TryJoinIterExt, Upcast, ValueToString, ValueToStringRef, Vc,
 };
 use turbo_tasks_fs::FileSystemPath;
-use turbo_tasks_hash::HashAlgorithm;
+use turbo_tasks_hash::{HashAlgorithm, hash_xxh3_hash64};
 use turbopack_core::{
-    asset::{Asset, AssetContent},
+    asset::{Asset, AssetContent, no_hash_salt},
     chunk::{
         AssetSuffix, Chunk, ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkLoadRetry, ChunkType, ChunkableModule, ChunkingConfig,
         ChunkingConfigs, ChunkingContext, ContentHashing, CrossOrigin, EmitOption, EmitOptions,
         EntryChunkGroupResult, EvaluatableAsset, EvaluatableAssets, HmrChunkListSource,
-        SourceMapSourceType, UnusedReferences, UrlBehavior, WorkerConfigurationOptions,
+        NamedAsyncGroup, SourceMapSourceType, UnusedReferences, UrlBehavior,
+        WorkerConfigurationOptions,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
     },
     environment::{ChunkLoading, Environment},
-    ident::AssetIdent,
+    ident::{AssetIdent, escape_file_path},
     issue::{Issue, IssueExt, IssueSeverity, IssueStage, StyledString},
     module::Module,
     module_graph::{
@@ -39,6 +44,7 @@ use turbopack_ecmascript::{
         EcmascriptChunk, EcmascriptChunkContent, EcmascriptChunkPlaceable, EcmascriptChunkType,
     },
     manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
+    references::external_module::CachedExternalModule,
 };
 use turbopack_ecmascript_runtime::RuntimeType;
 
@@ -78,8 +84,20 @@ impl BrowserChunkingContextBuilder {
         self
     }
 
+    /// Generate a separate HMR chunk list for each dynamic chunk group instead of recursively
+    /// adding every reachable dynamic chunk to the entry chunk list.
+    pub fn dynamic_hmr_chunk_lists(mut self) -> Self {
+        self.chunking_context.enable_dynamic_hmr_chunk_lists = true;
+        self
+    }
+
     pub fn source_map_source_type(mut self, source_map_source_type: SourceMapSourceType) -> Self {
         self.chunking_context.source_map_source_type = source_map_source_type;
+        self
+    }
+
+    pub fn entry_root_export(mut self, name: Option<RcStr>) -> Self {
+        self.chunking_context.entry_root_export = name;
         self
     }
 
@@ -203,6 +221,13 @@ impl BrowserChunkingContextBuilder {
         self
     }
 
+    /// Keep an entry's bootstrap as a script asset when sharing the browser runtime.
+    /// Consumers that do not inline bootstrap params into HTML need this asset.
+    pub fn emit_entry_bootstrap(mut self, emit_entry_bootstrap: bool) -> Self {
+        self.chunking_context.emit_entry_bootstrap = emit_entry_bootstrap;
+        self
+    }
+
     /// Marks this context as being shared by multiple independent module graphs (e.g. per-page
     /// graphs), each of which only sees part of what is written to `chunk_root_path`.
     ///
@@ -273,6 +298,31 @@ impl BrowserChunkingContextBuilder {
         self.chunking_context
             .worker_forwarded_globals
             .extend(globals);
+        self
+    }
+
+    pub fn filename(mut self, filename: RcStr) -> Self {
+        self.chunking_context.filename = Some(filename);
+        self
+    }
+
+    pub fn chunk_filename(mut self, chunk_filename: RcStr) -> Self {
+        self.chunking_context.chunk_filename = Some(chunk_filename);
+        self
+    }
+
+    pub fn css_filename(mut self, css_filename: RcStr) -> Self {
+        self.chunking_context.css_filename = Some(css_filename);
+        self
+    }
+
+    pub fn css_chunk_filename(mut self, css_chunk_filename: RcStr) -> Self {
+        self.chunking_context.css_chunk_filename = Some(css_chunk_filename);
+        self
+    }
+
+    pub fn asset_module_filename(mut self, asset_module_filename: RcStr) -> Self {
+        self.chunking_context.asset_module_filename = Some(asset_module_filename);
         self
     }
 
@@ -375,6 +425,8 @@ pub struct BrowserChunkingContext {
     default_url_behavior: Option<UrlBehavior>,
     /// Enable HMR for this chunking
     enable_hot_module_replacement: bool,
+    /// Track dynamic chunk groups in their own HMR chunk lists instead of the entry chunk list.
+    enable_dynamic_hmr_chunk_lists: bool,
     /// Enable nested async availability for this chunking
     enable_nested_async_availability: bool,
     /// Enable module merging
@@ -390,6 +442,8 @@ pub struct BrowserChunkingContext {
     /// An optional template attribute containing an array of JSON-encoded entry bootstrap params.
     /// The DOM runtime consumes these templates as they arrive while the document is loading.
     bootstrap_metadata_attribute: Option<RcStr>,
+    /// Emit entry bootstrap scripts instead of returning params for HTML inlining.
+    emit_entry_bootstrap: bool,
     /// Whether the runtime chunk is shared with other module graphs using this context.
     /// See [`BrowserChunkingContextBuilder::shared_runtime_chunk`].
     shared_runtime_chunk: bool,
@@ -428,12 +482,28 @@ pub struct BrowserChunkingContext {
     /// Salt mixed into chunk and asset content hashes. Empty string means no salt.
     hash_salt: ResolvedVc<RcStr>,
     /// The crossorigin mode for dynamically loaded chunks.
+    /// Supported: anonymous, use-credentials.
     cross_origin: CrossOrigin,
     /// The retry policy for transient chunk load failures in the browser runtime.
     chunk_load_retry: ChunkLoadRetry,
     /// When enabled, module closure is inlined into a single output chunk
     /// (no runtime chunk loading).
     single_chunk: bool,
+    /// Evaluate chunk filename template
+    filename: Option<RcStr>,
+    /// Non evaluate chunk filename template
+    chunk_filename: Option<RcStr>,
+    /// Initial css chunk filename template
+    css_filename: Option<RcStr>,
+    /// Non initial css chunk filename template
+    css_chunk_filename: Option<RcStr>,
+    /// Asset module filename template
+    asset_module_filename: Option<RcStr>,
+    /// Expose entry module exports to global scope with the specified name.
+    /// When set, all named exports from the entry module will be available on
+    /// `window`/`globalThis` under the specified name.
+    /// Default: None (no exposure)
+    entry_root_export: Option<RcStr>,
 }
 
 impl BrowserChunkingContext {
@@ -468,12 +538,14 @@ impl BrowserChunkingContext {
                 url_behaviors: Default::default(),
                 default_url_behavior: None,
                 enable_hot_module_replacement: false,
+                enable_dynamic_hmr_chunk_lists: false,
                 enable_nested_async_availability: false,
                 enable_module_merging: false,
                 enable_dynamic_chunk_content_loading: false,
                 debug_ids: false,
                 shared_runtime: false,
                 bootstrap_metadata_attribute: None,
+                emit_entry_bootstrap: false,
                 shared_runtime_chunk: false,
                 environment,
                 runtime_type,
@@ -495,6 +567,12 @@ impl BrowserChunkingContext {
                 cross_origin: Default::default(),
                 chunk_load_retry: Default::default(),
                 single_chunk: false,
+                filename: Default::default(),
+                chunk_filename: Default::default(),
+                css_filename: Default::default(),
+                css_chunk_filename: Default::default(),
+                asset_module_filename: Default::default(),
+                entry_root_export: None,
             },
         }
     }
@@ -506,6 +584,7 @@ impl BrowserChunkingContext {
         other_chunks: Vc<OutputAssets>,
         evaluatable_assets: Vc<EvaluatableAssets>,
         module_graph: Vc<ModuleGraph>,
+        include_worker_manifest: bool,
     ) -> Vc<EcmascriptBrowserEvaluateChunk> {
         EcmascriptBrowserEvaluateChunk::new(
             self,
@@ -513,13 +592,15 @@ impl BrowserChunkingContext {
             other_chunks,
             evaluatable_assets,
             module_graph,
+            include_worker_manifest,
         )
     }
 
     /// The shared browser runtime chunk for this chunking context.
     ///
     /// Returns the same asset every time: [`EcmascriptBrowserRuntimeChunk::new`] is a
-    /// `#[turbo_tasks::function]` memoized on `(chunking_context, include_async_module_runtime)`.
+    /// `#[turbo_tasks::function]` memoized on the chunking context and runtime feature
+    /// flags.
     pub(crate) async fn generate_runtime_chunk(
         self: Vc<Self>,
         module_graph: Vc<ModuleGraph>,
@@ -527,11 +608,23 @@ impl BrowserChunkingContext {
         // Only omit the machinery when this graph sees every chunk that shares the runtime. With
         // per-page graphs it doesn't, and this asset is emitted to a fixed path, so a graph
         // without async modules would otherwise strip a helper another page's chunks call.
+        let shared_runtime_chunk = self.await?.shared_runtime_chunk;
         let include_async_module_runtime =
-            self.await?.shared_runtime_chunk || *module_graph.has_async_modules().await?;
+            shared_runtime_chunk || *module_graph.has_async_modules().await?;
+        // A shared runtime must also include external helpers unconditionally: an independent
+        // graph without externals can otherwise overwrite the fixed runtime path used by a graph
+        // that needs them.
+        let has_external_modules = if shared_runtime_chunk {
+            true
+        } else {
+            module_graph.await?.iter_reachable_modules()?.any(|module| {
+                ResolvedVc::try_downcast_type::<CachedExternalModule>(module).is_some()
+            })
+        };
         Ok(EcmascriptBrowserRuntimeChunk::new(
             self,
             include_async_module_runtime,
+            has_external_modules,
         ))
     }
 
@@ -550,15 +643,36 @@ impl BrowserChunkingContext {
             source,
         ))
     }
+    // A hash distinguishes differing contents emitted by independent worker or entry graphs
+    // that use the same group name. Hashless templates keep the existing asset-derived name.
+    fn can_name_async_chunk(&self) -> bool {
+        match &self.chunk_filename {
+            Some(template) => {
+                match_name_placeholder(template)
+                    && CONTENT_HASH_PLACEHOLDER_REGEX
+                        .captures_iter(template)
+                        .any(|captures| {
+                            captures.name("len").is_none_or(|length| {
+                                length.as_str().parse::<usize>().unwrap_or(usize::MAX) >= 8
+                            })
+                        })
+            }
+            None => {
+                matches!(self.chunk_content_hashing, Some(ContentHashing::Direct { length }) if length >= 8)
+            }
+        }
+    }
+
     async fn generate_chunk(
         self: Vc<Self>,
         chunk: ResolvedVc<Box<dyn Chunk>>,
+        group_name: Option<RcStr>,
     ) -> Result<ResolvedVc<Box<dyn OutputAsset>>> {
         Ok(
             if let Some(ecmascript_chunk) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk)
             {
                 ResolvedVc::upcast(
-                    EcmascriptBrowserChunk::new(self, *ecmascript_chunk)
+                    EcmascriptBrowserChunk::new(self, *ecmascript_chunk, group_name)
                         .to_resolved()
                         .await?,
                 )
@@ -571,6 +685,74 @@ impl BrowserChunkingContext {
             },
         )
     }
+}
+
+/// Give the stable group stem to a single JS chunk wholly owned by that group. Shared
+/// chunks must have the same URL whichever importer reaches them first. If the group is
+/// split into multiple exclusive chunks there is no unique representative to name.
+async fn exclusive_async_chunk(
+    chunks: &[ResolvedVc<Box<dyn Chunk>>],
+    module_graph: ResolvedVc<ModuleGraph>,
+    group_index: u32,
+    module_merging: bool,
+) -> Result<Option<ResolvedVc<Box<dyn Chunk>>>> {
+    let module_groups = module_graph.chunk_group_info().module_chunk_groups();
+    let mut candidate = None;
+    'chunks: for &chunk in chunks {
+        let Some(js) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk) else {
+            continue;
+        };
+        let items = js.chunk_items().await?;
+        if items.is_empty() {
+            continue;
+        }
+        for item in items.iter() {
+            let module = item.module().to_resolved().await?;
+            let groups = match module_groups.get(&module).await? {
+                Some(groups) => Some(groups),
+                None if module_merging => {
+                    if let Some(original) = module_graph
+                        .merged_modules()
+                        .await?
+                        .get_original_module(module)
+                        .await?
+                    {
+                        module_groups.get(&original).await?
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            if !groups
+                .is_some_and(|groups| groups.count_ones() == 1 && groups.contains(group_index))
+            {
+                continue 'chunks;
+            }
+        }
+        if candidate.replace(chunk).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(candidate)
+}
+
+fn safe_chunk_stem(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 100
+        || !name
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+    {
+        return false;
+    }
+    // On Windows the device names are reserved even when followed by a file extension.
+    let name = name.to_ascii_uppercase();
+    !matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !matches!(
+            name.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        )
 }
 
 #[turbo_tasks::value_impl]
@@ -631,6 +813,12 @@ impl BrowserChunkingContext {
         }
     }
 
+    /// Returns the entry root export name to expose to global scope.
+    #[turbo_tasks::function]
+    pub fn entry_root_export(&self) -> Vc<Option<RcStr>> {
+        Vc::cell(self.entry_root_export.clone())
+    }
+
     /// Returns the chunk path information.
     #[turbo_tasks::function]
     fn chunk_path_info(&self) -> Vc<ChunkPathInfo> {
@@ -651,6 +839,22 @@ impl BrowserChunkingContext {
                 .clone()
                 .unwrap_or_else(|| rcstr!("TURBOPACK")),
         )
+    }
+
+    /// Returns the global object identifier used by generated browser chunks.
+    #[turbo_tasks::function]
+    pub async fn browser_global_ident(&self) -> Result<Vc<RcStr>> {
+        let ident = if *self
+            .environment
+            .runtime_versions()
+            .supports_global_this()
+            .await?
+        {
+            rcstr!("globalThis")
+        } else {
+            rcstr!("self")
+        };
+        Ok(Vc::cell(ident))
     }
 
     #[turbo_tasks::function]
@@ -688,6 +892,21 @@ impl ChunkingContext for BrowserChunkingContext {
     #[turbo_tasks::function]
     fn emitted_source_map_type(&self) -> Vc<OptionSourceMapType> {
         Vc::cell(self.emitted_source_map_type)
+    }
+
+    #[turbo_tasks::function]
+    fn is_hot_module_replacement_enabled(&self) -> Vc<bool> {
+        Vc::cell(
+            self.enable_hot_module_replacement
+                && matches!(self.runtime_type, RuntimeType::Development),
+        )
+    }
+
+    #[turbo_tasks::function]
+    fn worker_chunks_in_manifest(&self) -> Vc<bool> {
+        // HMR updates worker loader modules directly, without rerunning the
+        // entry bootstrap. Keep their chunk paths in those modules in dev.
+        Vc::cell(!self.enable_hot_module_replacement)
     }
 
     #[turbo_tasks::function]
@@ -737,48 +956,122 @@ impl ChunkingContext for BrowserChunkingContext {
             "`extension` should include the leading '.', got '{extension}'"
         );
         let ChunkPathInfo {
+            root_path,
             chunk_root_path,
             chunk_content_hashing,
-            root_path,
         } = &*self.chunk_path_info().await?;
-        let name = match *chunk_content_hashing {
-            None => {
-                ident
-                    .output_name(root_path.clone(), prefix, extension)
-                    .owned()
-                    .await?
-            }
-            Some(ContentHashing::Direct { length }) => {
-                let Some(asset) = asset else {
-                    bail!("chunk_path requires an asset when content hashing is enabled");
-                };
-                let hash = asset
-                    .content()
-                    .content_hash(self.hash_salt(), HashAlgorithm::Xxh3Hash128Base38)
-                    .await?;
-                let hash = hash.as_ref().context(
-                    "chunk_path requires an asset with file content when content hashing is \
-                     enabled",
-                )?;
-                let hash = &hash[..length as usize];
-                if let Some(prefix) = prefix {
-                    format!("{prefix}-{hash}{extension}").into()
+
+        let output_name = ident
+            .output_name(root_path.clone(), prefix.clone(), extension.clone())
+            .owned()
+            .await?;
+
+        let mut filename = match asset {
+            Some(asset) => {
+                let ident = ident.await?;
+                let resolved_asset = asset.to_resolved().await?;
+                let dev_chunk_list =
+                    ResolvedVc::try_downcast_type::<EcmascriptDevChunkList>(resolved_asset)
+                        .is_some();
+                let evaluate = ident.modifiers.iter().any(|m| m.contains("evaluate"));
+                let query = QString::from(ident.query.as_str());
+                let name = if dev_chunk_list {
+                    output_name.as_str()
                 } else {
-                    format!("{hash}{extension}").into()
+                    query.get("name").unwrap_or(output_name.as_str())
+                };
+
+                let this = self.await?;
+                let filename_template = if evaluate {
+                    this.filename.clone()
+                } else if extension == ".css" {
+                    // TODO: distinguish initial and non-initial CSS chunks. The latter should
+                    // use css_chunk_filename as the template.
+                    this.css_filename.clone()
+                } else {
+                    this.chunk_filename.clone()
+                };
+
+                // Explicit templates take precedence over the default content-hashed names.
+                match (filename_template, *chunk_content_hashing) {
+                    (Some(filename), _) => {
+                        let mut filename = filename.to_string();
+                        let name = if let Some(stem) = &prefix
+                            && ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(
+                                resolved_asset,
+                            )
+                            .is_some()
+                        {
+                            stem.to_string()
+                        } else {
+                            escape_file_path(name)
+                        };
+
+                        if match_name_placeholder(&filename) {
+                            filename = replace_name_placeholder(&filename, &name);
+                        }
+
+                        if match_content_hash_placeholder(&filename) {
+                            let content_hash = if dev_chunk_list {
+                                // HMR subscribes to this URL. Hash the list's logical name so
+                                // editing its chunks cannot change the subscription's identity.
+                                format!("{:016x}", hash_xxh3_hash64(output_name.as_str())).into()
+                            } else {
+                                asset
+                                    .content_hash(no_hash_salt(), HashAlgorithm::Xxh3Hash64Hex)
+                                    .owned()
+                                    .await?
+                                    .context(
+                                        "chunk_path requires an asset with file content when \
+                                         content hashing is enabled",
+                                    )?
+                            };
+                            filename = replace_content_hash_placeholder(&filename, &content_hash);
+                        };
+
+                        filename
+                    }
+                    (None, Some(ContentHashing::Direct { length })) => {
+                        let hash = asset
+                            .content_hash(*this.hash_salt, HashAlgorithm::Xxh3Hash128Base38)
+                            .await?;
+                        let hash = hash.as_ref().context(
+                            "chunk_path requires an asset with file content when content hashing \
+                             is enabled",
+                        )?;
+                        let hash = &hash[..min(length as usize, hash.len())];
+                        if let Some(prefix) = prefix {
+                            format!("{prefix}-{hash}")
+                        } else {
+                            hash.to_string()
+                        }
+                    }
+                    (None, None) => name.to_string(),
                 }
             }
+            None => {
+                if chunk_content_hashing.is_some() {
+                    bail!("chunk_path requires an asset when content hashing is enabled");
+                }
+                output_name.to_string()
+            }
         };
-        Ok(chunk_root_path.join(&name)?.cell())
+
+        if !filename.ends_with(extension.as_str()) {
+            filename.push_str(&extension);
+        }
+
+        Ok(chunk_root_path.join(&filename)?.cell())
     }
 
     #[turbo_tasks::function]
     async fn asset_url(&self, ident: FileSystemPath, tag: Option<RcStr>) -> Result<Vc<RcStr>> {
         let asset_path = ident.to_string();
 
-        let client_root = tag
-            .as_ref()
-            .and_then(|tag| self.client_roots.get(tag))
-            .unwrap_or(&self.client_root);
+        // let client_root = tag
+        //     .as_ref()
+        //     .and_then(|tag| self.client_roots.get(tag))
+        //     .unwrap_or(&self.client_root);
 
         let asset_base_path = tag
             .as_ref()
@@ -786,8 +1079,8 @@ impl ChunkingContext for BrowserChunkingContext {
             .or(self.asset_base_path.as_ref());
 
         let asset_path = asset_path
-            .strip_prefix(&format!("{}/", client_root.path))
-            .context("expected asset_path to contain client_root")?;
+            .strip_prefix(&format!("{}/", self.client_root.path))
+            .unwrap_or(&asset_path);
 
         Ok(Vc::cell(
             format!(
@@ -824,20 +1117,47 @@ impl ChunkingContext for BrowserChunkingContext {
         let ident = original_asset_ident.await?;
         let source_path = &ident.path;
         let basename = source_path.file_name();
-        let ContentHashing::Direct { length } = this.asset_content_hashing;
-        let hash = content
-            .content_hash(self.hash_salt(), HashAlgorithm::Xxh3Hash128Base38)
+        let content_hash = content
+            .content_hash(no_hash_salt(), HashAlgorithm::Xxh3Hash64Hex)
             .await?;
-        let hash = hash
+        let content_hash = content_hash
             .as_ref()
             .context("Missing content when trying to generate the content hash for static asset")?;
-        let short_hash = &hash[..length as usize];
-        let asset_path = match source_path.extension() {
-            Some(ext) => format!(
-                "{basename}.{short_hash}.{ext}",
-                basename = &basename[..basename.len() - ext.len() - 1],
-            ),
-            None => format!("{basename}.{short_hash}"),
+
+        let asset_path = match &this.asset_module_filename {
+            Some(filename_template) => {
+                let mut filename = filename_template.to_string();
+
+                let (_, name, ext) = source_path.split_file_stem_extension();
+                let name = escape_file_path(name);
+
+                if match_name_placeholder(&filename) {
+                    filename = replace_name_placeholder(&filename, &name);
+                }
+
+                if match_content_hash_placeholder(&filename) {
+                    filename = replace_content_hash_placeholder(&filename, content_hash);
+                };
+
+                if let Some(ext) = ext
+                    && !filename.ends_with(ext)
+                {
+                    filename = format!("{filename}.{ext}");
+                }
+
+                filename
+            }
+            None => match source_path.extension() {
+                Some(ext) => format!(
+                    "{basename}.{content_hash}.{ext}",
+                    basename = &basename[..basename.len() - ext.len() - 1],
+                    content_hash = &content_hash[..8],
+                ),
+                None => format!(
+                    "{basename}.{content_hash}",
+                    content_hash = &content_hash[..8]
+                ),
+            },
         };
 
         let asset_root_path = tag
@@ -906,7 +1226,25 @@ impl ChunkingContext for BrowserChunkingContext {
     ) -> Result<Vc<ChunkGroupResult>> {
         let span = tracing::info_span!("chunking", name = display(ident.to_string().await?));
         async move {
+            let this = self.await?;
+            let is_async_chunk_group = matches!(
+                chunk_groups.as_slice(),
+                [ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. }]
+            );
             let chunk_group_info = module_graph.chunk_group_info();
+            let named_group = match chunk_groups.as_slice() {
+                [key @ ChunkGroupKey::NamedAsync { group, .. }]
+                    if matches!(this.runtime_type, RuntimeType::Production)
+                        && this.can_name_async_chunk()
+                        && safe_chunk_stem(&group.name) =>
+                {
+                    Some((
+                        group.name.clone(),
+                        chunk_group_info.get_index_of(key.clone()).await? as u32,
+                    ))
+                }
+                _ => None,
+            };
             let mut groups = SmallVec::with_capacity(chunk_groups.len());
             for key in chunk_groups {
                 groups.push(chunk_group_info.get_chunk_group(key).await?);
@@ -927,11 +1265,54 @@ impl ChunkingContext for BrowserChunkingContext {
 
             let chunks = chunks.await?;
 
-            let assets = chunks
+            let named_chunk = if let Some((_, index)) = &named_group {
+                exclusive_async_chunk(&chunks, module_graph, *index, this.enable_module_merging)
+                    .await?
+            } else {
+                None
+            };
+            let mut assets = chunks
                 .iter()
-                .map(|chunk| self.generate_chunk(*chunk))
+                .map(|&chunk| {
+                    let name = named_group
+                        .as_ref()
+                        .filter(|_| named_chunk == Some(chunk))
+                        .map(|(name, _)| name.clone());
+                    self.generate_chunk(chunk, name)
+                })
                 .try_join()
                 .await?;
+
+            if this.enable_hot_module_replacement
+                && this.enable_dynamic_hmr_chunk_lists
+                && is_async_chunk_group
+            {
+                let ident = if let Some(input_availability_info_ident) =
+                    input_availability_info.ident().await?
+                {
+                    ident
+                        .owned()
+                        .await?
+                        .with_modifier(input_availability_info_ident)
+                        .into_vc()
+                } else {
+                    ident
+                };
+                let other_assets = Vc::cell(assets.clone());
+                let chunk_list = self
+                    .generate_chunk_list_register_chunk(
+                        ident,
+                        EvaluatableAssets::empty(),
+                        other_assets,
+                        EcmascriptDevChunkListSource::Dynamic,
+                    )
+                    .to_resolved()
+                    .await?;
+
+                // The regular chunks keep their existing loading behavior. The additional list
+                // only scopes HMR tracking after this dynamic group has actually been loaded.
+                assets.push(chunk_list);
+            }
 
             Ok(ChunkGroupResult {
                 assets: ResolvedVc::cell(assets),
@@ -986,7 +1367,7 @@ impl ChunkingContext for BrowserChunkingContext {
 
             let mut assets: Vec<ResolvedVc<Box<dyn OutputAsset>>> = chunks
                 .iter()
-                .map(|chunk| self.generate_chunk(*chunk))
+                .map(|chunk| self.generate_chunk(*chunk, None))
                 .try_join()
                 .await?;
 
@@ -1007,26 +1388,32 @@ impl ChunkingContext for BrowserChunkingContext {
             );
 
             if this.enable_hot_module_replacement {
-                // Follow references (async loaders) to get actual dynamic component chunks, so
-                // the single HMR chunk list covers all lazily-loaded modules.
-                // inner=false: we only follow Reference inputs transitively, not Asset inputs,
-                // to avoid pulling in source maps and other asset-adjacent files that can't be
-                // reloaded by the DOM backend (which only handles CSS chunks via reloadChunk).
-                let all_dynamic_chunks = expand_output_assets(
-                    references
-                        .iter()
-                        .copied()
-                        .map(ExpandOutputAssetsInput::Reference)
-                        .chain(assets.iter().copied().map(ExpandOutputAssetsInput::Asset)),
-                    false,
-                )
-                .await?;
-
-                // Combine direct chunks, transitively-reachable dynamic chunks, and any caller-
-                // provided extras (e.g. RSC client reference chunks built outside this graph).
                 let extra_chunks_ref = extra_chunks.await?;
                 let mut hmr_chunks: FxIndexSet<ResolvedVc<Box<dyn OutputAsset>>> =
-                    all_dynamic_chunks.into_iter().collect();
+                    if this.enable_dynamic_hmr_chunk_lists {
+                        // Dynamic groups register their own lists when loaded, so the entry only
+                        // tracks its directly-generated chunks.
+                        assets.iter().copied().collect()
+                    } else {
+                        // Follow references (async loaders) to get actual dynamic component chunks,
+                        // so the single HMR chunk list covers all lazily-loaded modules.
+                        // `inner=false` avoids source maps and other asset-adjacent files that the
+                        // DOM backend can't reload.
+                        expand_output_assets(
+                            references
+                                .iter()
+                                .copied()
+                                .map(ExpandOutputAssetsInput::Reference)
+                                .chain(assets.iter().copied().map(ExpandOutputAssetsInput::Asset)),
+                            false,
+                        )
+                        .await?
+                        .into_iter()
+                        .collect()
+                    };
+
+                // Caller-provided chunks (for example RSC client references) are built outside
+                // this graph and must always remain in the entry list.
                 hmr_chunks.extend(extra_chunks_ref.iter().copied());
                 let hmr_other_assets = Vc::cell(hmr_chunks.into_iter().collect());
 
@@ -1054,29 +1441,50 @@ impl ChunkingContext for BrowserChunkingContext {
             }
 
             // The evaluate chunk registers this entry's chunks/modules onto the
-            // `globalThis[TURBOPACK]` queue. When `shared_runtime` is enabled we return that chunk
+            // browser-global chunk queue. When `shared_runtime` is enabled we return that chunk
             // group's bootstrap params for the host to inline into the HTML and skip emitting the
-            // per-route evaluate chunk file. Only `ChunkGroup::Entry` groups can be inlined. When
-            // `shared_runtime` is disabled the evaluate chunk itself carries the runtime, so it is
-            // always emitted as an asset.
+            // per-route evaluate chunk file, unless the consumer requests a bootstrap asset.
+            // Only `ChunkGroup::Entry` groups can be inlined. With `shared_runtime` disabled, the
+            // evaluate chunk itself carries the runtime and is always emitted as an asset.
             let evaluate_chunk = self
-                .generate_evaluate_chunk(ident, other_assets, entries, *module_graph)
+                .generate_evaluate_chunk(
+                    ident,
+                    other_assets,
+                    entries,
+                    *module_graph,
+                    matches!(chunk_group, ChunkGroup::Entry(_))
+                        && !this.enable_hot_module_replacement,
+                )
                 .to_resolved()
                 .await?;
-            let chunk_group_bootstrap_params =
-                if this.shared_runtime && matches!(chunk_group, ChunkGroup::Entry(_)) {
-                    Some(
-                        evaluate_chunk
-                            .chunk_group_bootstrap_params()
-                            .owned()
-                            .await?,
-                    )
-                } else {
-                    assets.push(ResolvedVc::upcast(evaluate_chunk));
-                    None
-                };
+            // Exporting entry bootstraps call into the shared registry synchronously. Load the
+            // shared runtime first for these entries; ordinary bootstraps still queue before it.
+            if this.shared_runtime && this.entry_root_export.is_some() {
+                assets.push(ResolvedVc::upcast(
+                    self.generate_runtime_chunk(*module_graph)
+                        .await?
+                        .to_resolved()
+                        .await?,
+                ));
+            }
+            let chunk_group_bootstrap_params = if this.shared_runtime
+                && !this.emit_entry_bootstrap
+                // Exporting entries need a bootstrap factory to return their namespace.
+                && this.entry_root_export.is_none()
+                && matches!(chunk_group, ChunkGroup::Entry(_))
+            {
+                Some(
+                    evaluate_chunk
+                        .chunk_group_bootstrap_params()
+                        .owned()
+                        .await?,
+                )
+            } else {
+                assets.push(ResolvedVc::upcast(evaluate_chunk));
+                None
+            };
 
-            // The shared runtime chunk must be the LAST asset of the group. It drains
+            // Ordinary shared runtime chunks must be the LAST asset of the group. They drain
             // the registration queue set up by the chunks above, so it has to load
             // after them: on a page it is the last `<script>`, and in a web worker the
             // bootstrap relies on it being last to load it after the module chunks and
@@ -1085,7 +1493,7 @@ impl ChunkingContext for BrowserChunkingContext {
             //
             // Only emitted when `shared_runtime` is enabled; otherwise the runtime lives inline in
             // the evaluate chunk above.
-            if this.shared_runtime {
+            if this.shared_runtime && this.entry_root_export.is_none() {
                 assets.push(ResolvedVc::upcast(
                     self.generate_runtime_chunk(*module_graph)
                         .await?
@@ -1119,7 +1527,19 @@ impl ChunkingContext for BrowserChunkingContext {
         if !this.enable_hot_module_replacement {
             unreachable!("hmr_chunk_list called with enable_hot_module_replacement disabled");
         }
-        if chunks.await?.is_empty() {
+        let resolved_chunks = chunks.await?;
+        if resolved_chunks.is_empty() {
+            return Ok(OutputAssets::empty());
+        }
+        // Dynamic chunk groups already append a list covering all their preceding chunks.
+        // A lazy import's manifest must reuse it instead of nesting it inside another list:
+        // chunk-list partial updates are not ECMAScript merged updates.
+        if matches!(source, HmrChunkListSource::Dynamic)
+            && this.enable_dynamic_hmr_chunk_lists
+            && resolved_chunks.last().is_some_and(|chunk| {
+                ResolvedVc::try_downcast_type::<EcmascriptDevChunkList>(*chunk).is_some()
+            })
+        {
             return Ok(OutputAssets::empty());
         }
         Ok(Vc::cell(vec![
@@ -1256,6 +1676,7 @@ impl ChunkingContext for BrowserChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context = ResolvedVc::upcast::<Box<dyn ChunkingContext>>(self);
         if self.await?.single_chunk {
@@ -1281,11 +1702,13 @@ impl ChunkingContext for BrowserChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             );
-            let loader_module = ManifestLoaderModule::new(manifest_asset);
+            let loader_module = ManifestLoaderModule::new(manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -1317,13 +1740,14 @@ impl ChunkingContext for BrowserChunkingContext {
             )
             .to_resolved()
             .await?;
-        Ok(*self.generate_chunk(chunk).await?)
+        Ok(*self.generate_chunk(chunk, None).await?)
     }
 
     #[turbo_tasks::function]
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
         let use_manifest = self.await?.manifest_chunks
             // This guard is in place so that only javascript goes
@@ -1333,9 +1757,9 @@ impl ChunkingContext for BrowserChunkingContext {
             )
             .is_some();
         Ok(if use_manifest {
-            ManifestLoaderModule::asset_ident_for(module)
+            ManifestLoaderModule::asset_ident_for(module, group)
         } else {
-            AsyncLoaderModule::asset_ident_for(module)
+            AsyncLoaderModule::asset_ident_for(module, group)
         })
     }
 
@@ -1477,5 +1901,318 @@ impl Issue for SingleChunkAsyncLoaderIssue {
              code-split. Remove the dynamic import (import the module statically) if separate \
              loading is not required."
         ))])))
+    }
+}
+
+static NAME_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[name\]").unwrap());
+
+pub fn match_name_placeholder(s: &str) -> bool {
+    NAME_PLACEHOLDER_REGEX.is_match(s)
+}
+
+pub fn replace_name_placeholder(s: &str, name: &str) -> String {
+    NAME_PLACEHOLDER_REGEX
+        .replace_all(s, |caps: &regex::Captures| {
+            let m = caps.get(0).unwrap();
+            let after = &s[m.end()..];
+            // If the name already ends with an extension (e.g. "foo.js") and the template
+            // text right after [name] starts with that same extension (e.g. ".js"), strip
+            // the extension from the name to avoid duplication like "foo.js.js".
+            if let Some(dot_pos) = name.rfind('.') {
+                let ext = &name[dot_pos..]; // e.g. ".js"
+                if after.starts_with(ext) {
+                    return name[..dot_pos].to_string();
+                }
+            }
+            name.to_string()
+        })
+        .to_string()
+}
+
+static CONTENT_HASH_PLACEHOLDER_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[contenthash(?::(?P<len>\d+))?\]").unwrap());
+
+pub fn match_content_hash_placeholder(s: &str) -> bool {
+    CONTENT_HASH_PLACEHOLDER_REGEX.is_match(s)
+}
+
+pub fn replace_content_hash_placeholder(s: &str, hash: &str) -> String {
+    CONTENT_HASH_PLACEHOLDER_REGEX
+        .replace_all(s, |caps: &regex::Captures| {
+            let len = caps.name("len").map(|m| m.as_str()).unwrap_or("");
+            let len = if len.is_empty() {
+                hash.len()
+            } else {
+                len.parse().unwrap_or(hash.len())
+            };
+            let len = min(len, hash.len());
+            hash[..len].to_string()
+        })
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use turbo_tasks::{Completion, TurboTasks};
+    use turbo_tasks_backend::{BackendOptions, TurboTasksBackend, noop_backing_storage};
+    use turbo_tasks_fs::{File, FileContent, FileSystem, VirtualFileSystem};
+    use turbopack_core::{
+        environment::{BrowserEnvironment, ExecutionEnvironment},
+        virtual_output::VirtualOutputAsset,
+    };
+    use turbopack_ecmascript::references::external_module::{
+        CachedExternalTracingMode, CachedExternalType,
+    };
+
+    use super::*;
+
+    async fn output_asset(
+        path: FileSystemPath,
+        content: &str,
+    ) -> Result<ResolvedVc<Box<dyn OutputAsset>>> {
+        Vc::upcast::<Box<dyn OutputAsset>>(VirtualOutputAsset::new(
+            path,
+            AssetContent::file(FileContent::Content(File::from(content)).cell()),
+        ))
+        .to_resolved()
+        .await
+    }
+
+    #[turbo_tasks::function(operation, root)]
+    async fn hmr_chunk_list_paths_operation() -> Result<Vc<Completion>> {
+        let root = VirtualFileSystem::new_with_name(rcstr!("hmr-chunk-list-paths"))
+            .root()
+            .owned()
+            .await?;
+        let output_root = root.join("dist")?;
+        let environment = Environment::new(ExecutionEnvironment::Browser(
+            BrowserEnvironment {
+                dom: true,
+                web_worker: false,
+                service_worker: false,
+                browserslist_query: rcstr!("defaults"),
+            }
+            .resolved_cell(),
+        ))
+        .to_resolved()
+        .await?;
+        let before = output_asset(output_root.join("lazy.js")?, "export default 1;").await?;
+        let after = output_asset(output_root.join("lazy.js")?, "export default 2;").await?;
+        let before_chunks: Vc<OutputAssets> = Vc::cell(vec![before]);
+        let after_chunks: Vc<OutputAssets> = Vc::cell(vec![after]);
+        let evaluatable_assets = EvaluatableAssets::empty();
+        let entry_ident = AssetIdent::from_path(root.join("src/entry.js")?).into_vc();
+        let other_entry_ident = AssetIdent::from_path(root.join("src/other.js")?).into_vc();
+
+        for template in [
+            None,
+            Some("custom/[name].dev.js"),
+            Some("assets/[name].[contenthash:8].async.js"),
+            Some("lists/[contenthash:16].hmr.js"),
+        ] {
+            let mut builder = BrowserChunkingContext::builder(
+                root.clone(),
+                output_root.clone(),
+                rcstr!(".."),
+                output_root.clone(),
+                output_root.clone(),
+                output_root.clone(),
+                environment,
+                RuntimeType::Development,
+            )
+            .hot_module_replacement()
+            .current_chunk_method(CurrentChunkMethod::DocumentCurrentScript);
+            if let Some(template) = template {
+                builder = builder.chunk_filename(template.into());
+            }
+            let context = builder.build().to_resolved().await?;
+            let list = |ident, chunks, source| {
+                EcmascriptDevChunkList::new(*context, ident, evaluatable_assets, chunks, source)
+            };
+            let initial_list = list(
+                entry_ident,
+                before_chunks,
+                EcmascriptDevChunkListSource::Entry,
+            );
+            let updated_list = list(
+                entry_ident,
+                after_chunks,
+                EcmascriptDevChunkListSource::Entry,
+            );
+            let initial_path = initial_list.path().owned().await?;
+            assert_eq!(initial_path, updated_list.path().owned().await?);
+            assert_ne!(
+                initial_list
+                    .content_hash(no_hash_salt(), HashAlgorithm::Xxh3Hash64Hex)
+                    .await?,
+                updated_list
+                    .content_hash(no_hash_salt(), HashAlgorithm::Xxh3Hash64Hex)
+                    .await?,
+            );
+            assert_ne!(
+                initial_path,
+                list(
+                    entry_ident,
+                    before_chunks,
+                    EcmascriptDevChunkListSource::Dynamic
+                )
+                .path()
+                .owned()
+                .await?,
+            );
+            assert_ne!(
+                initial_path,
+                list(
+                    other_entry_ident,
+                    before_chunks,
+                    EcmascriptDevChunkListSource::Entry
+                )
+                .path()
+                .owned()
+                .await?,
+            );
+
+            let logical_name = entry_ident
+                .owned()
+                .await?
+                .with_modifier(rcstr!("ecmascript dev chunk list"))
+                .into_vc()
+                .output_name(root.clone(), None, rcstr!(".js"))
+                .owned()
+                .await?;
+            let relative_path = output_root.get_path_to(&initial_path).unwrap();
+            match template {
+                None => assert_eq!(relative_path, format!("{logical_name}.js")),
+                Some("custom/[name].dev.js") => {
+                    assert_eq!(relative_path, format!("custom/{logical_name}.dev.js"));
+                }
+                Some(template) => {
+                    let suffix = if template.starts_with("assets/") {
+                        assert!(relative_path.starts_with(&format!("assets/{logical_name}.")));
+                        ".async.js"
+                    } else {
+                        assert!(relative_path.starts_with("lists/"));
+                        ".hmr.js"
+                    };
+                    let filename = initial_path.file_name().strip_suffix(suffix).unwrap();
+                    let hash = filename.rsplit('.').next().unwrap();
+                    assert_eq!(hash.len(), if template.contains(":8]") { 8 } else { 16 });
+                    assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+                    let before_path = context
+                        .chunk_path(Some(Vc::upcast(*before)), entry_ident, None, rcstr!(".js"))
+                        .owned()
+                        .await?;
+                    let after_path = context
+                        .chunk_path(Some(Vc::upcast(*after)), entry_ident, None, rcstr!(".js"))
+                        .owned()
+                        .await?;
+                    assert_ne!(before_path, after_path);
+                }
+            }
+        }
+        Ok(Completion::new())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hmr_chunk_list_paths_survive_content_changes() {
+        let tt = TurboTasks::new(TurboTasksBackend::new(
+            BackendOptions::default(),
+            noop_backing_storage(),
+        ));
+        tt.run_once(async {
+            hmr_chunk_list_paths_operation()
+                .read_strongly_consistent()
+                .await?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[turbo_tasks::function(operation, root)]
+    async fn generated_async_loader_hmr_operation() -> Result<Vc<Completion>> {
+        let root = VirtualFileSystem::new_with_name(rcstr!("async-loader-hmr"))
+            .root()
+            .owned()
+            .await?;
+        let environment = Environment::new(ExecutionEnvironment::Browser(
+            BrowserEnvironment {
+                dom: true,
+                web_worker: false,
+                service_worker: false,
+                browserslist_query: rcstr!("defaults"),
+            }
+            .resolved_cell(),
+        ))
+        .to_resolved()
+        .await?;
+        let target = Vc::upcast::<Box<dyn ChunkableModule>>(CachedExternalModule::new(
+            rcstr!("test-target"),
+            None,
+            CachedExternalType::CommonJs,
+            CachedExternalTracingMode::Untraced,
+        ));
+        let graph = ModuleGraph::from_graphs(Vec::new(), None).connect();
+        let mut baseline = None;
+        for (runtime, hot, self_accept) in [
+            (RuntimeType::Development, false, false),
+            (RuntimeType::Development, true, true),
+            (RuntimeType::Production, false, false),
+            (RuntimeType::Production, true, false),
+        ] {
+            let mut builder = BrowserChunkingContext::builder(
+                root.clone(),
+                root.clone(),
+                rcstr!("."),
+                root.clone(),
+                root.clone(),
+                root.clone(),
+                environment,
+                runtime,
+            );
+            if hot {
+                builder = builder.hot_module_replacement();
+            }
+            let context = Vc::upcast::<Box<dyn ChunkingContext>>(builder.build());
+            assert_eq!(
+                *context.is_hot_module_replacement_enabled().await?,
+                self_accept
+            );
+            let loader = AsyncLoaderModule::new(target, context, AvailabilityInfo::root(), None);
+            let content = loader
+                .chunk_item_content(context, graph, None, true)
+                .await?;
+            let code = content.inner_code.to_str()?;
+            let body = if self_accept {
+                code.strip_prefix("__turbopack_context__.m.hot.accept();\n")
+                    .expect("generated async loaders must accept metadata updates")
+            } else {
+                assert!(!code.contains(".hot.accept()"));
+                &code
+            };
+            if let Some(baseline) = &baseline {
+                assert_eq!(body, baseline);
+            } else {
+                baseline = Some(body.to_string());
+            }
+        }
+        Ok(Completion::new())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn generated_async_loaders_only_self_accept_with_development_hmr() {
+        let tt = TurboTasks::new(TurboTasksBackend::new(
+            BackendOptions::default(),
+            noop_backing_storage(),
+        ));
+        tt.run_once(async {
+            generated_async_loader_hmr_operation()
+                .read_strongly_consistent()
+                .await?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 }

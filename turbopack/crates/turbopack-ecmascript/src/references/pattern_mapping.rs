@@ -14,7 +14,7 @@ use turbo_tasks::{
     debug::ValueDebugFormat,
 };
 use turbopack_core::{
-    chunk::{ChunkableModule, ChunkingContext, ModuleChunkItemIdExt, ModuleId},
+    chunk::{ChunkableModule, ChunkingContext, ModuleChunkItemIdExt, ModuleId, NamedAsyncGroup},
     issue::{
         IssueExt, IssueSeverity, StyledString, code_gen::CodeGenerationIssue,
         module::emit_unknown_module_type_error,
@@ -28,6 +28,7 @@ use turbopack_core::{
 };
 
 use crate::{
+    chunk::EcmascriptChunkPlaceable,
     references::util::{
         request_to_string, throw_module_not_found_error_expr, throw_module_not_found_expr,
         throw_module_not_found_expr_async,
@@ -91,9 +92,9 @@ pub(crate) enum PatternMapping {
 }
 
 #[turbo_tasks::task_input]
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Encode, Decode)]
 pub(crate) enum ResolveType {
-    AsyncChunkLoader,
+    AsyncChunkLoader(Option<NamedAsyncGroup>),
     ChunkItem,
 }
 
@@ -348,7 +349,7 @@ async fn to_single_pattern_mapping(
     chunking_context: Vc<Box<dyn ChunkingContext>>,
     resolve_item: &ModuleResolveResultItem,
     primary: &[(turbopack_core::resolve::RequestKey, ModuleResolveResultItem)],
-    resolve_type: ResolveType,
+    resolve_type: &ResolveType,
     dropped_targets: Option<&FxHashSet<ResolvedVc<Box<dyn Module>>>>,
 ) -> Result<SinglePatternMapping> {
     let module = match resolve_item {
@@ -415,9 +416,17 @@ async fn to_single_pattern_mapping(
         return Ok(SinglePatternMapping::Dropped);
     }
     if let Some(chunkable) = ResolvedVc::try_downcast::<Box<dyn ChunkableModule>>(module) {
+        // Check if it's an EcmascriptChunkPlaceable
+        // Non-JS modules should be ignored as their side effects
+        // are handled through their own chunk types
+        if ResolvedVc::try_downcast::<Box<dyn EcmascriptChunkPlaceable>>(module).is_none() {
+            return Ok(SinglePatternMapping::Ignored);
+        }
+
         match resolve_type {
-            ResolveType::AsyncChunkLoader => {
-                let ident = chunking_context.async_loader_chunk_item_ident(*chunkable);
+            ResolveType::AsyncChunkLoader(group) => {
+                let ident =
+                    chunking_context.async_loader_chunk_item_ident(*chunkable, group.clone());
                 let loader_id = chunking_context
                     .chunk_item_id_strategy()
                     .await?
@@ -485,7 +494,7 @@ impl PatternMapping {
                     chunking_context,
                     resolve_item,
                     &result.primary,
-                    resolve_type,
+                    &resolve_type,
                     dropped_targets,
                 )
                 .await?;
@@ -509,7 +518,7 @@ impl PatternMapping {
                             chunking_context,
                             v,
                             primary,
-                            resolve_type,
+                            &resolve_type,
                             dropped_targets,
                         )
                         .await?;

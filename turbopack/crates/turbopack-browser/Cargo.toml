@@ -31,7 +31,8 @@ serde_qs = { workspace = true }
 smallvec = { workspace = true }
 tracing = { workspace = true }
 urlencoding = { workspace = true }
-
+regex = { workspace = true }
+qstring = { workspace = true }
 turbo-bincode = { workspace = true }
 turbo-rcstr = { workspace = true }
 turbo-tasks = { workspace = true }
@@ -42,4 +43,8 @@ turbopack-core = { workspace = true }
 turbopack-ecmascript = { workspace = true }
 turbopack-ecmascript-runtime = { workspace = true }
 turbopack-resolve = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+turbo-tasks-backend = { workspace = true }
 

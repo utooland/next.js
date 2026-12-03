@@ -11,7 +11,7 @@ use turbopack_core::{
         chunk_id_strategy::{ModuleIdFallback, ModuleIdStrategy},
     },
     ident::AssetIdent,
-    module_graph::{ModuleGraph, RefData},
+    module_graph::ModuleGraph,
 };
 use turbopack_ecmascript::async_chunk::module::AsyncLoaderModule;
 
@@ -33,17 +33,15 @@ pub async fn get_global_module_id_strategy(
         let mut async_idents = vec![];
         module_graph.traverse_edges_unordered(|parent, current| {
             modules.insert(current);
-            if let Some((
-                _,
-                &RefData {
-                    chunking_type: ChunkingType::Async,
-                    ..
-                },
-            )) = parent
-            {
+            if let Some((_, reference)) = parent {
+                let group = match &reference.chunking_type {
+                    ChunkingType::Async => None,
+                    ChunkingType::NamedAsync(group) => Some(group.clone()),
+                    _ => return Ok(()),
+                };
                 let module = ResolvedVc::try_sidecast::<Box<dyn ChunkableModule>>(current)
                     .context("expected chunkable module for async reference")?;
-                async_idents.push(AsyncLoaderModule::asset_ident_for(*module));
+                async_idents.push(AsyncLoaderModule::asset_ident_for(*module, group));
             }
             Ok(())
         })?;

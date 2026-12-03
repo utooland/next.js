@@ -1,15 +1,21 @@
 //! The on-disk [`DiskFileSystem`] implementation and its supporting helpers.
 
+#[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+use std::io::Write as _;
 use std::{
     env,
-    ffi::OsString,
     fmt::{self, Debug, Formatter},
     future::Future,
-    io::{self, BufRead as _, BufWriter, ErrorKind, Write as _},
+    io::{self, ErrorKind},
     mem::take,
     ops::ControlFlow,
     path::{Component, MAIN_SEPARATOR, Path, PathBuf, Prefix},
     sync::{Arc, LazyLock, Weak},
+};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use std::{
+    ffi::OsString,
+    io::{BufRead as _, BufWriter},
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -29,9 +35,13 @@ use turbo_tasks::{
     Invalidator, NonLocalValue, OperationVc, ReadRef, ResolvedVc, TurboTasksApi, ValueToString, Vc,
     debug::ValueDebugFormat, turbo_tasks_weak, turbobail,
 };
-use turbo_tasks_hash::{hash_xxh3_hash64, hash_xxh3_hash128};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use turbo_tasks_hash::hash_xxh3_hash64;
+use turbo_tasks_hash::hash_xxh3_hash128;
 use turbo_unix_path::{normalize_path, sys_to_unix, unix_to_sys};
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use crate::created_dirs::CreatedDirs;
 #[cfg(windows)]
 use crate::windows::{is_link_junction_point, to_verbatim_with_case_folded_disk};
 use crate::{
@@ -40,7 +50,6 @@ use crate::{
     LinkTarget, PersistedFileContent, RawDirectoryContent, RawDirectoryEntry, WriteLinkContent,
     WriteLinkTargetType,
     canonicalized_path_cache::CanonicalizedPathWalkCache,
-    created_dirs::CreatedDirs,
     invalidation::Write,
     invalidator_map::InvalidatorMap,
     mutex_map::MutexMap,
@@ -307,6 +316,7 @@ pub(crate) struct DiskFileSystemInner {
     #[turbo_tasks(debug_ignore, unsafe_ignore)]
     #[bincode(skip)]
     effect_state_storage: EffectStateStorage,
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     /// Directories created by write effects of this filesystem in the current session. Writes into
     /// them skip comparing with the existing file, see [`CreatedDirs`].
     #[turbo_tasks(debug_ignore, unsafe_ignore)]
@@ -388,6 +398,7 @@ impl DiskFileSystemInner {
 
     pub(crate) fn invalidate(&self) {
         let _span = tracing::info_span!("invalidate filesystem", name = &*self.root).entered();
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         self.created_dirs.clear();
         let Some(turbo_tasks) = self.turbo_tasks.upgrade() else {
             return;
@@ -413,6 +424,7 @@ impl DiskFileSystemInner {
         reason: impl Fn(&Path) -> R,
     ) {
         let _span = tracing::info_span!("invalidate filesystem", name = &*self.root).entered();
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         self.created_dirs.clear();
         let Some(turbo_tasks) = self.turbo_tasks.upgrade() else {
             return;
@@ -516,6 +528,27 @@ impl DiskFileSystemInner {
 
         Invalidator::invalidate_all_with_reasons(invalidators, &*turbo_tasks, reasons);
     }
+
+    #[tracing::instrument(level = "info", name = "start filesystem watching", skip_all, fields(path = %self.root))]
+    async fn start_watching_internal(self: &Arc<Self>) -> Result<()> {
+        let root_path = self.root_path().to_path_buf();
+
+        // create the directory for the filesystem on disk, if it doesn't exist
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        retry_blocking(|| std::fs::create_dir_all(&root_path))
+            .instrument(tracing::info_span!("create root directory", name = ?root_path))
+            .concurrency_limited(&self.write_semaphore)
+            .await?;
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        crate::wasm_fs_offload::CLIENT
+            .create_dir_all(&root_path)
+            .await?;
+
+        DiskWatcher::start_watching(self.clone()).await?;
+
+        Ok(())
+    }
 }
 
 /// `DiskFileSystem` carries serializable fields (`name`, `root`,
@@ -593,7 +626,7 @@ impl DiskFileSystem {
     }
 
     pub async fn start_watching(&self) -> Result<()> {
-        DiskWatcher::start_watching(self.inner.clone()).await
+        self.inner.start_watching_internal().await
     }
 
     pub async fn stop_watching(&self) {
@@ -889,6 +922,7 @@ impl DiskFileSystem {
             Vec::new(),
             DiskWatcherConfig::default(),
             DiskFileSystemMap::empty(),
+            Vec::new(),
         )
     }
 
@@ -917,7 +951,65 @@ impl DiskFileSystem {
                 "denied_path must be normalized: {denied_path:?}"
             );
         }
-        Self::new_internal(name, root, denied_paths, watcher_config, map)
+        Self::new_internal(name, root, denied_paths, watcher_config, map, Vec::new())
+    }
+
+    /// Create a filesystem with denied paths and watcher ignore patterns.
+    ///
+    /// Entries prefixed with `!node_modules/` are package-name regular expressions that opt
+    /// matching dependencies back into watching.
+    pub fn new_with_denied_paths_and_watched_ignored(
+        name: RcStr,
+        root: Vc<RcStr>,
+        denied_paths: Vec<RcStr>,
+        watched_ignored: Vec<RcStr>,
+    ) -> Vc<Self> {
+        for denied_path in &denied_paths {
+            debug_assert!(!denied_path.is_empty(), "denied_path must not be empty");
+            debug_assert!(
+                normalize_path(denied_path).as_deref() == Some(&**denied_path),
+                "denied_path must be normalized: {denied_path:?}"
+            );
+        }
+        Self::new_internal(
+            name,
+            root,
+            denied_paths,
+            DiskWatcherConfig::default(),
+            DiskFileSystemMap::empty(),
+            watched_ignored,
+        )
+    }
+
+    /// Create a filesystem with denied paths, watcher configuration, and watcher ignore patterns.
+    ///
+    /// Entries in `watched_ignored` prefixed with `!node_modules/` are package-name regular
+    /// expressions that opt matching dependencies back into watching.
+    ///
+    /// `map` provides other configured filesystems for resolving symlink targets.
+    pub fn new_with_options_and_watched_ignored(
+        name: RcStr,
+        root: Vc<RcStr>,
+        denied_paths: Vec<RcStr>,
+        watcher_config: DiskWatcherConfig,
+        watched_ignored: Vec<RcStr>,
+        map: OperationVc<DiskFileSystemMap>,
+    ) -> Vc<Self> {
+        for denied_path in &denied_paths {
+            debug_assert!(!denied_path.is_empty(), "denied_path must not be empty");
+            debug_assert!(
+                normalize_path(denied_path).as_deref() == Some(&**denied_path),
+                "denied_path must be normalized: {denied_path:?}"
+            );
+        }
+        Self::new_internal(
+            name,
+            root,
+            denied_paths,
+            watcher_config,
+            map,
+            watched_ignored,
+        )
     }
 }
 
@@ -930,8 +1022,14 @@ impl DiskFileSystem {
         denied_paths: Vec<RcStr>,
         watcher_config: DiskWatcherConfig,
         map: OperationVc<DiskFileSystemMap>,
+        watched_ignored: Vec<RcStr>,
     ) -> Result<Vc<Self>> {
         let root = root.owned().await?;
+        let watcher = if watched_ignored.is_empty() {
+            DiskWatcher::new(watcher_config)
+        } else {
+            DiskWatcher::new_with_ignored_paths(watcher_config, watched_ignored)
+        };
         let instance = DiskFileSystem {
             inner: Arc::new(DiskFileSystemInner {
                 name,
@@ -944,11 +1042,12 @@ impl DiskFileSystem {
                 metadata_invalidator_map: InvalidatorMap::new(),
                 read_semaphore: create_read_semaphore(),
                 write_semaphore: create_write_semaphore(),
-                watcher: DiskWatcher::new(watcher_config),
+                watcher,
                 denied_paths,
                 turbo_tasks: turbo_tasks_weak(),
                 tokio_handle: Handle::current(),
                 effect_state_storage: EffectStateStorage::default(),
+                #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
                 created_dirs: CreatedDirs::default(),
                 map,
             }),
@@ -1017,6 +1116,7 @@ impl FileSystem for DiskFileSystem {
         self.inner.register_read_invalidator(&full_path).await?;
 
         let _lock = self.inner.lock_path(full_path.clone()).await;
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let content = match retry_blocking(|| File::from_path(&full_path))
             .instrument(tracing::info_span!("read file", name = ?full_path))
             .concurrency_limited(&self.inner.read_semaphore)
@@ -1034,6 +1134,20 @@ impl FileSystem for DiskFileSystem {
             // ast-grep-ignore: no-context-format
             Err(e) => return Err(anyhow!(e).context(format!("reading file {full_path:?}"))),
         };
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let content = match crate::wasm_fs_offload::CLIENT
+            .read(full_path.as_path())
+            .await
+        {
+            Ok(buf) => FileContent::from(File::from_bytes(buf)),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidFilename) => {
+                FileContent::NotFound
+            }
+            Err(e) => {
+                return Err(anyhow!(e).context(format!("reading file {full_path:?}")));
+            }
+        };
         Ok(content.cell())
     }
 
@@ -1048,6 +1162,7 @@ impl FileSystem for DiskFileSystem {
         self.inner.register_dir_invalidator(&full_path).await?;
 
         // we use the sync std function here as it's a lot faster (600%) in node-file-trace
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let read_dir = match retry_blocking(|| std::fs::read_dir(&*full_path))
             .instrument(tracing::info_span!("read directory", name = ?full_path))
             .concurrency_limited(&self.inner.read_semaphore)
@@ -1068,6 +1183,25 @@ impl FileSystem for DiskFileSystem {
             Err(e) => {
                 // ast-grep-ignore: no-context-format
                 return Err(anyhow!(e).context(format!("reading dir {full_path:?}")));
+            }
+        };
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let read_dir = match crate::wasm_fs_offload::CLIENT
+            .read_dir(full_path.as_path())
+            .await
+        {
+            Ok(dir) => dir,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
+                ) =>
+            {
+                return Ok(RawDirectoryContent::not_found());
+            }
+            Err(e) => {
+                anyhow::bail!(anyhow!(e).context(format!("reading dir {full_path:?}")));
             }
         };
         let dir_path = fs_path.path.as_str();
@@ -1131,6 +1265,12 @@ impl FileSystem for DiskFileSystem {
 
     #[turbo_tasks::function(fs, session_dependent)]
     async fn read_link(self: ResolvedVc<Self>, fs_path: FileSystemPath) -> Result<Vc<LinkContent>> {
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            // OPFS has no symbolic-link primitive. Treat every path as a non-link instead of
+            // entering native canonicalization/read_link code.
+            return Ok(LinkContent::NotFound.cell());
+        }
+
         let this = self.await?;
         let inner = &this.inner;
         if inner.is_path_denied(&fs_path) {
@@ -1327,6 +1467,10 @@ impl FileSystem for DiskFileSystem {
         fs_path: FileSystemPath,
         target: ResolvedVc<WriteLinkContent>,
     ) -> Result<()> {
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            anyhow::bail!("symbolic links are unsupported by the OPFS filesystem");
+        }
+
         // You might be tempted to use `session_dependent` here, but we purely declare a side
         // effect and does not need to be re-executed in the next session. All side effects are
         // re-executed in general.
@@ -1496,7 +1640,7 @@ impl FileSystem for DiskFileSystem {
                         })?;
                         has_old_content = false;
                     }
-                    #[cfg(all(not(windows), not(target_os = "wasi")))]
+                    #[cfg(all(unix, not(target_os = "wasi")))]
                     let io_result = std::os::unix::fs::symlink(&**target, &**full_path);
                     #[cfg(target_os = "wasi")]
                     let io_result = std::os::wasi::fs::symlink_path(&**target, &**full_path);
@@ -1506,6 +1650,11 @@ impl FileSystem for DiskFileSystem {
                     } else {
                         std::os::windows::fs::symlink_file(&**target, &**full_path)
                     };
+                    #[cfg(all(not(unix), not(windows), not(target_os = "wasi")))]
+                    let io_result = Err(io::Error::new(
+                        ErrorKind::Unsupported,
+                        "symbolic links are unsupported on this platform",
+                    ));
                     io_result.map_err(|err| {
                         match err.kind() {
                             ErrorKind::NotFound => {
@@ -1592,11 +1741,18 @@ impl FileSystem for DiskFileSystem {
         self.inner.register_read_invalidator(&full_path).await?;
 
         let _lock = self.inner.lock_path(full_path.clone()).await;
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let meta = retry_blocking(|| std::fs::metadata(&**full_path))
             .instrument(tracing::info_span!("read metadata", name = ?full_path))
             .concurrency_limited(&self.inner.read_semaphore)
             .await
             .with_context(|| format!("reading metadata for {:?}", full_path))?;
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let meta = crate::wasm_fs_offload::CLIENT
+            .metadata(full_path.as_path())
+            .await
+            .with_context(|| format!("reading metadata for {full_path:?}"))?;
 
         Ok(FileMeta::cell(meta.into()))
     }
@@ -1817,6 +1973,7 @@ async fn capture_composed(
 }
 
 /// How much a file write buffers before writing to the file, see [`write_file_content`].
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 const WRITE_BUFFER_SIZE: usize = 64 * 1024;
 
 /// Writes `file`'s bytes to `f`, segment by segment through a [`BufWriter`].
@@ -1824,6 +1981,7 @@ const WRITE_BUFFER_SIZE: usize = 64 * 1024;
 /// A composed file (see [`ComposedFile`]) is made of many segments, some of them tiny (the
 /// scaffolding between referenced chunk items). The buffer coalesces those into large writes,
 /// while segments at least as big as the buffer are written directly, without copying them.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn write_file_content(file: &File, f: &mut std::fs::File) -> io::Result<()> {
     let mut writer = BufWriter::with_capacity(WRITE_BUFFER_SIZE, f);
     let mut reader = file.read();
@@ -1840,6 +1998,7 @@ fn write_file_content(file: &File, f: &mut std::fs::File) -> io::Result<()> {
 }
 
 /// Writes `file` to `path` with its permissions.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn write_file(path: &Path, file: &File) -> io::Result<()> {
     let write = |output: &mut std::fs::File| {
         write_file_content(file, output)?;
@@ -1906,29 +2065,35 @@ impl CapturedWriteEffect {
         // `content` (identical writes are deduplicated by the effect state). Skip the
         // comparison there: reading a missing file contends with concurrent file creations
         // in the same directory. See `CreatedDirs`.
-        let parent_created_in_session = full_path
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        let compare_existing = !full_path
             .parent()
             .is_some_and(|parent| self.inner.created_dirs.contains(parent));
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let compare_existing = true;
 
         // We perform an untracked comparison here, so that this write is not dependent
         // on a read's Vc<FileContent> (and the memory it holds). Our untracked read can
         // be freed immediately. Given this is an output file, it's unlikely any Turbo
         // code will need to read the file from disk into a Vc<FileContent>, so we're
         // not wasting cycles.
-        if !parent_created_in_session {
-            let compare = content
+        let compare = if compare_existing {
+            content
                 .streaming_compare(full_path)
                 .instrument(tracing::info_span!(
                     "read file before write",
                     name = ?full_path,
                 ))
                 .concurrency_limited(&self.inner.read_semaphore)
-                .await?;
-            if compare == FileComparison::Equal {
-                return Ok(());
-            }
+                .await?
+        } else {
+            FileComparison::NotEqual
+        };
+        if compare == FileComparison::Equal {
+            return Ok(());
         }
 
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         match &**content {
             PersistedFileContent::Content(..) => {
                 let content = content.clone();
@@ -1990,6 +2155,36 @@ impl CapturedWriteEffect {
                             Err(err)
                         }
                     })
+                    .with_context(|| format!("removing {full_path:?} failed"))?;
+            }
+        }
+
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        match &**content {
+            PersistedFileContent::Content(file) => {
+                if compare == FileComparison::Create
+                    && let Some(parent) = full_path.parent()
+                {
+                    crate::wasm_fs_offload::CLIENT
+                        .create_dir_all(parent)
+                        .await
+                        .with_context(|| {
+                            format!(
+                                "failed to create directory {parent:?} for write to {full_path:?}"
+                            )
+                        })?;
+                }
+                crate::wasm_fs_offload::CLIENT
+                    .write(full_path.as_path(), file.content().to_bytes())
+                    .instrument(tracing::info_span!("write file", name = ?full_path))
+                    .await
+                    .with_context(|| format!("failed to write to {full_path:?}"))?;
+            }
+            PersistedFileContent::NotFound => {
+                crate::wasm_fs_offload::CLIENT
+                    .remove_file(full_path.as_path())
+                    .instrument(tracing::info_span!("remove file", name = ?full_path))
+                    .await
                     .with_context(|| format!("removing {full_path:?} failed"))?;
             }
         }
@@ -2546,7 +2741,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     mod created_dirs_tests {
         use std::{
             fs::{FileTimes, create_dir_all, read_to_string},

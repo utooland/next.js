@@ -5,9 +5,10 @@ use swc_core::{
     ecma::ast::{CallExpr, Callee, Expr, ExprOrSpread, Lit},
     quote_expr,
 };
+use turbo_rcstr::RcStr;
 use turbo_tasks::{NonLocalValue, ResolvedVc, ValueToString, Vc, debug::ValueDebugFormat};
 use turbopack_core::{
-    chunk::{ChunkingContext, ChunkingType},
+    chunk::{ChunkingContext, ChunkingType, NamedAsyncGroup},
     issue::IssueSource,
     module::Module,
     reference::ModuleReference,
@@ -45,6 +46,7 @@ pub struct EsmAsyncAssetReference {
     pub resolve_override: Option<ResolvedVc<Box<dyn Module>>>,
     /// Whether the target is compiled only after its runtime proxy is activated.
     pub lazy_compilation: bool,
+    pub chunk_group: Option<NamedAsyncGroup>,
 }
 
 impl EsmAsyncAssetReference {
@@ -58,6 +60,7 @@ impl EsmAsyncAssetReference {
         export_usage: ExportUsage,
         resolve_override: Option<ResolvedVc<Box<dyn Module>>>,
         lazy_compilation: bool,
+        chunk_name: Option<RcStr>,
     ) -> Result<Self> {
         // Apply any annotation-driven transition eagerly so the stored origin is final and the
         // `annotations` don't need to be retained on the reference.
@@ -70,6 +73,24 @@ impl EsmAsyncAssetReference {
         } else {
             origin
         };
+        let chunk_group = if let Some(name) = chunk_name {
+            let layer = origin
+                .into_trait_ref()
+                .await?
+                .asset_context()
+                .into_trait_ref()
+                .await?
+                .layer();
+            Some(NamedAsyncGroup {
+                name,
+                layer: Some(layer.name().clone()),
+            })
+        } else {
+            None
+        };
+        // A development proxy activates a single target. Named groups compile
+        // all their factories together and still defer fetching and evaluation.
+        let lazy_compilation = lazy_compilation && chunk_group.is_none();
         Ok(EsmAsyncAssetReference {
             origin,
             request,
@@ -78,6 +99,7 @@ impl EsmAsyncAssetReference {
             export_usage,
             resolve_override,
             lazy_compilation,
+            chunk_group,
         })
     }
 }
@@ -114,7 +136,11 @@ impl ModuleReference for EsmAsyncAssetReference {
     }
 
     fn chunking_type(&self) -> Option<ChunkingType> {
-        Some(ChunkingType::Async)
+        Some(
+            self.chunk_group
+                .clone()
+                .map_or(ChunkingType::Async, ChunkingType::NamedAsync),
+        )
     }
 
     fn binding_usage(&self) -> BindingUsage {
@@ -171,7 +197,7 @@ impl EsmAsyncAssetReferenceCodeGen {
             chunking_context,
             self.reference.resolve_reference(),
             if chunking_context.chunk_loading().await?.can_split_async() {
-                ResolveType::AsyncChunkLoader
+                ResolveType::AsyncChunkLoader(reference.chunk_group.clone())
             } else {
                 ResolveType::ChunkItem
             },

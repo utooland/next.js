@@ -1,7 +1,8 @@
 use anyhow::Result;
-use turbo_rcstr::rcstr;
+use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, ValueToString, Vc};
 use turbo_tasks_fs::{File, FileContent, FileSystem, FileSystemPath};
+use turbo_tasks_hash::HashAlgorithm;
 use turbopack_core::{
     asset::{Asset, AssetContent},
     chunk::ChunkingContext,
@@ -11,7 +12,7 @@ use turbopack_core::{
     source_map::{GenerateSourceMap, SourceMapAsset, SourceMapType},
 };
 use turbopack_ecmascript::{emit_options::EcmascriptEmitOptions, minify::minify};
-use turbopack_ecmascript_runtime::RuntimeType;
+use turbopack_ecmascript_runtime::{RuntimeType, browser_runtime_options};
 
 use crate::BrowserChunkingContext;
 
@@ -27,6 +28,7 @@ use crate::BrowserChunkingContext;
 pub struct EcmascriptBrowserRuntimeChunk {
     chunking_context: ResolvedVc<BrowserChunkingContext>,
     include_async_module_runtime: bool,
+    has_external_modules: bool,
 }
 
 #[turbo_tasks::value_impl]
@@ -35,10 +37,12 @@ impl EcmascriptBrowserRuntimeChunk {
     pub fn new(
         chunking_context: ResolvedVc<BrowserChunkingContext>,
         include_async_module_runtime: bool,
+        has_external_modules: bool,
     ) -> Vc<Self> {
         EcmascriptBrowserRuntimeChunk {
             chunking_context,
             include_async_module_runtime,
+            has_external_modules,
         }
         .cell()
     }
@@ -67,6 +71,7 @@ impl EcmascriptBrowserRuntimeChunk {
                     asset_context,
                     source_map_generation_options,
                     chunking_context.chunk_base_path(),
+                    chunking_context.worker_configuration_options(),
                     chunking_context.asset_suffix(),
                     runtime_type,
                     output_root_to_root_path,
@@ -74,16 +79,16 @@ impl EcmascriptBrowserRuntimeChunk {
                     chunking_context.cross_origin(),
                     chunking_context.chunk_load_retry(),
                     chunking_context.chunk_loading(),
-                    turbopack_ecmascript_runtime::BrowserRuntimeOptions {
-                        include_async_module_runtime: this.include_async_module_runtime,
-                        support_component_chunks: *chunking_context
-                            .generate_component_chunks()
-                            .await?,
-                        bootstrap_metadata_attribute: chunking_context
+                    browser_runtime_options(
+                        this.include_async_module_runtime,
+                        this.has_external_modules,
+                        chunking_context.entry_root_export().owned().await?,
+                        *chunking_context.generate_component_chunks().await?,
+                        chunking_context
                             .bootstrap_metadata_attribute()
                             .owned()
                             .await?,
-                    },
+                    ),
                 );
                 code.push_code(&*runtime_code.await?)?;
             }
@@ -123,11 +128,10 @@ impl EcmascriptBrowserRuntimeChunk {
     #[turbo_tasks::function]
     async fn source_map(self: Vc<Self>) -> Result<Vc<SourceMapAsset>> {
         let this = self.await?;
-        Ok(SourceMapAsset::new(
+        Ok(SourceMapAsset::new_for_output_asset(
             Vc::upcast(*this.chunking_context),
-            self.ident_for_path(),
             Vc::upcast(self),
-            rcstr!(".js"),
+            Vc::upcast(self),
         ))
     }
 }
@@ -170,6 +174,20 @@ impl OutputAsset for EcmascriptBrowserRuntimeChunk {
 
 #[turbo_tasks::value_impl]
 impl Asset for EcmascriptBrowserRuntimeChunk {
+    #[turbo_tasks::function]
+    async fn content_hash(
+        self: Vc<Self>,
+        salt: Vc<RcStr>,
+        algorithm: HashAlgorithm,
+    ) -> Result<Vc<Option<RcStr>>> {
+        let emitted_ty = *self
+            .await?
+            .chunking_context
+            .emitted_source_map_type()
+            .await?;
+        Ok(self.code().content_hash(salt, algorithm, emitted_ty))
+    }
+
     #[turbo_tasks::function]
     async fn content(self: Vc<Self>) -> Result<Vc<AssetContent>> {
         Ok(AssetContent::file(

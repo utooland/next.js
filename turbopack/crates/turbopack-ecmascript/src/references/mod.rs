@@ -99,8 +99,8 @@ use worker::{WorkerAssetReference, WorkerGlobalPlaceholder, WorkerGlobalsReplace
 
 pub use crate::references::esm::export::{FollowExportsResult, follow_reexports};
 use crate::{
-    AnalyzeMode, EcmascriptModuleAsset, EcmascriptModuleAssetType, EcmascriptParsable,
-    EnvVarAccessMode, EnvVarInfo, ModuleTypeResult, TypeofWindow,
+    AnalyzeMode, AsyncImportGroups, EcmascriptModuleAsset, EcmascriptModuleAssetType,
+    EcmascriptParsable, EnvVarAccessMode, EnvVarInfo, ModuleTypeResult, TypeofWindow,
     analyzer::{
         Bump, BumpVec, ConstantNumber, ConstantString, ConstantValue as JsConstantValue, JsValue,
         JsValueUrlKind, Modified, ModuleValue, ObjectPart, RequireContextValue, ThreadLocal,
@@ -579,6 +579,7 @@ struct AnalysisState<'a> {
     cross_module_constants: bool,
     lazy_compilation: bool,
     import_externals: bool,
+    async_import_groups: Option<ResolvedVc<AsyncImportGroups>>,
     ignore_dynamic_requests: bool,
     url_rewrite_behavior: Option<UrlRewriteBehavior>,
     // Whether we should collect affecting sources from referenced files. Only usedful when
@@ -944,6 +945,7 @@ async fn analyze_ecmascript_module_internal(
             cjs_tree_shaking: options.cjs_tree_shaking,
             cross_module_constants: options.cross_module_constants,
             lazy_compilation: options.lazy_compilation,
+            async_import_groups: options.async_import_groups,
             import_externals: options.import_externals,
             ignore_dynamic_requests: options.ignore_dynamic_requests,
             url_rewrite_behavior: options.url_rewrite_behavior,
@@ -1322,16 +1324,38 @@ async fn analyze_ecmascript_module_internal(
                         continue;
                     }
 
+                    let attributes = eval_context.imports.get_attributes(span);
+
+                    // Keep ignored runtime bindings untouched so they can execute as-is at runtime
+                    // instead of being rewritten to __turbopack_context__ members.
+                    let is_ignored_runtime_binding = attributes.ignore && &*var == "require";
+                    if is_ignored_runtime_binding {
+                        continue;
+                    }
+
                     // FreeVar("require") might be turbopackIgnore-d
-                    if !analysis_state
-                        .link_value(
-                            JsValue::FreeVar(var.clone()),
-                            eval_context.imports.get_attributes(span),
-                        )
-                        .await?
-                        .is_unknown()
-                    {
-                        // Call handle free var
+                    let linked_value = analysis_state
+                        .link_value(JsValue::FreeVar(var.clone()), attributes)
+                        .await?;
+
+                    // Call handle_free_var if the value is not unknown, or if it might be in
+                    // free_var_references (e.g., when Object is too large and
+                    // gets converted to Unknown in link_value, but we still
+                    // need to add code generation via ConstantValueCodeGen)
+                    let might_be_in_free_var_references = {
+                        let free_var_js = JsValue::FreeVar(var.clone());
+                        if let [Some((name, _))] = &*free_var_js.get_definable_name(None) {
+                            analysis_state
+                                .compile_time_info_ref
+                                .free_var_references
+                                .get(name)
+                                .await?
+                                .is_some()
+                        } else {
+                            false
+                        }
+                    };
+                    if !linked_value.is_unknown() || might_be_in_free_var_references {
                         handle_free_var(
                             &ast_path,
                             JsValue::FreeVar(var),
@@ -1991,6 +2015,8 @@ async fn handle_dynamic_import<'a>(
         export_usage,
         link_context,
         lazy_compilation,
+        attributes.chunk_name.as_ref(),
+        state.async_import_groups,
     )
     .await
 }
@@ -2009,6 +2035,8 @@ async fn handle_dynamic_import_with_linked_args(
     export_usage: ExportUsage,
     link_context: ValueLinkContext,
     lazy_compilation: bool,
+    explicit_group: Option<&RcStr>,
+    configured_groups: Option<ResolvedVc<AsyncImportGroups>>,
 ) -> Result<()> {
     if linked_args.len() == 1 || linked_args.len() == 2 {
         let pat = js_value_to_pattern(&linked_args[0]);
@@ -2061,6 +2089,11 @@ async fn handle_dynamic_import_with_linked_args(
             None
         };
 
+        let chunk_name = match (pat.as_constant_string(), configured_groups, explicit_group) {
+            (Some(_), Some(_), Some(name)) => Some(name.clone()),
+            (Some(request), Some(groups), None) => groups.await?.get(request).cloned(),
+            _ => None,
+        };
         analysis.add_reference_code_gen(
             EsmAsyncAssetReference::new(
                 origin,
@@ -2071,6 +2104,7 @@ async fn handle_dynamic_import_with_linked_args(
                 export_usage,
                 resolve_override,
                 lazy_compilation,
+                chunk_name,
             )
             .await?,
             analysis.intern_path(ast_path),
@@ -2263,7 +2297,18 @@ where
                     && meta_prop.as_str() == "url"
                 {
                     let pat = js_value_to_pattern(url);
-                    if !pat.has_constant_parts() {
+                    // An undefined default does not constrain an otherwise dynamic URL. Keep
+                    // other static alternatives so their assets are still resolved and emitted.
+                    let has_constant_parts = match url {
+                        JsValue::Alternatives { values, .. } if pat.has_dynamic_parts() => {
+                            values.iter().any(|value| {
+                                !matches!(value, JsValue::Constant(JsConstantValue::Undefined))
+                                    && js_value_to_pattern(value).has_constant_parts()
+                            })
+                        }
+                        _ => pat.has_constant_parts(),
+                    };
+                    if !has_constant_parts {
                         let (args, hints) = explain_args(args);
                         handler.span_warn_with_code(
                             span,
@@ -2500,6 +2545,8 @@ where
                 export_usage,
                 link_context,
                 state.lazy_compilation,
+                attributes.chunk_name.as_ref(),
+                state.async_import_groups,
             )
             .await?;
         }

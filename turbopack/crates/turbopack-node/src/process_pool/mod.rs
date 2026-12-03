@@ -641,7 +641,7 @@ impl ProcessArgs {
     eq = "manual",
     shared
 )]
-struct ChildProcessPool {
+pub(crate) struct ChildProcessPool {
     cwd: PathBuf,
     entrypoint: PathBuf,
     env: FxHashMap<RcStr, RcStr>,

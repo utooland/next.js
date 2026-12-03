@@ -3,9 +3,10 @@ use bincode::{Decode, Encode};
 use bitfield::bitfield;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{ResolvedVc, ShrinkToFit, Vc};
+use turbo_tasks_hash::Xxh3Hash64Hasher;
 
 use crate::{
-    chunk::available_chunk_groups::AvailableChunkGroups,
+    chunk::{NamedAsyncGroup, available_chunk_groups::AvailableChunkGroups},
     module::{Module, Modules},
     module_graph::{
         ModuleGraph,
@@ -28,6 +29,8 @@ pub struct AvailabilityInfo {
     flags: AvailabilityFlags,
     /// Chunk groups whose contents are already available.
     available_chunk_groups: Option<ResolvedVc<AvailableChunkGroups>>,
+    /// The isolated runtime, if its graph contains named async groups.
+    isolated_root: Option<ResolvedVc<Box<dyn Module>>>,
     /// The root ChunkGroup::Entry
     entry_group: Option<ResolvedVc<Modules>>,
 }
@@ -36,8 +39,31 @@ impl AvailabilityInfo {
     pub fn root() -> Self {
         Self {
             flags: AvailabilityFlags::default(),
+            isolated_root: None,
             available_chunk_groups: None,
             entry_group: None,
+        }
+    }
+
+    pub fn isolated_root(self) -> Option<ResolvedVc<Box<dyn Module>>> {
+        self.isolated_root
+    }
+
+    pub fn named_async_chunk_group_key(self, group: NamedAsyncGroup) -> ChunkGroupKey {
+        ChunkGroupKey::NamedAsync {
+            group,
+            isolated_root: self.isolated_root,
+        }
+    }
+
+    pub fn async_chunk_group_key(
+        self,
+        module: ResolvedVc<Box<dyn Module>>,
+        group: Option<NamedAsyncGroup>,
+    ) -> ChunkGroupKey {
+        match group {
+            Some(group) => self.named_async_chunk_group_key(group),
+            None => ChunkGroupKey::Async(module),
         }
     }
 
@@ -50,12 +76,22 @@ impl AvailabilityInfo {
         module_graph: ResolvedVc<ModuleGraph>,
         chunk_group: ChunkGroupKey,
     ) -> Result<Self> {
+        let isolated_root = match &chunk_group {
+            ChunkGroupKey::Isolated(root) => module_graph
+                .chunk_group_info()
+                .runtime_chunk_groups()
+                .contains_key(&Some(*root))
+                .await?
+                .then_some(*root),
+            _ => self.isolated_root,
+        };
         let chunk_group = module_graph
             .chunk_group_info()
             .get_index_of(chunk_group)
             .await? as u32;
         Ok(Self {
             flags: self.flags,
+            isolated_root,
             available_chunk_groups: Some(
                 if let Some(available_chunk_groups) = self.available_chunk_groups {
                     available_chunk_groups
@@ -106,11 +142,7 @@ impl AvailabilityInfo {
     pub fn in_async_module(self) -> Self {
         let mut flags = self.flags;
         flags.set_is_in_async_module(true);
-        Self {
-            flags,
-            available_chunk_groups: self.available_chunk_groups,
-            entry_group: self.entry_group,
-        }
+        Self { flags, ..self }
     }
 
     pub fn is_in_async_module(&self) -> bool {
@@ -119,9 +151,8 @@ impl AvailabilityInfo {
 
     pub fn with_entry_group(self, entry_group: ResolvedVc<Modules>) -> Self {
         Self {
-            flags: self.flags,
-            available_chunk_groups: self.available_chunk_groups,
             entry_group: Some(entry_group),
+            ..self
         }
     }
 
@@ -149,12 +180,21 @@ impl AvailabilityInfo {
         module_graph: ResolvedVc<ModuleGraph>,
         module: ResolvedVc<Box<dyn Module>>,
     ) -> Result<Self> {
+        self.canonicalize_for_async_group(module_graph, ChunkGroupKey::Async(module))
+            .await
+    }
+
+    pub(crate) async fn canonicalize_for_async_group(
+        self,
+        module_graph: ResolvedVc<ModuleGraph>,
+        group: ChunkGroupKey,
+    ) -> Result<Self> {
         self.canonicalize_for_async_loader_with(
             module_graph,
             module_graph
                 .chunk_group_info()
                 .async_loader_relevant_chunk_groups(),
-            module,
+            group,
         )
         .await
     }
@@ -165,9 +205,9 @@ impl AvailabilityInfo {
         self,
         module_graph: ResolvedVc<ModuleGraph>,
         relevant_chunk_groups: Vc<AsyncLoaderRelevantChunkGroupsMap>,
-        module: ResolvedVc<Box<dyn Module>>,
+        group: ChunkGroupKey,
     ) -> Result<Self> {
-        let Some(relevant) = relevant_chunk_groups.get(&module).await? else {
+        let Some(relevant) = relevant_chunk_groups.get(&group).await? else {
             return Ok(self);
         };
         let available_chunk_groups = match self.available_chunk_groups {
@@ -192,6 +232,7 @@ impl AvailabilityInfo {
         };
         Ok(Self {
             flags: self.flags,
+            isolated_root: self.isolated_root,
             available_chunk_groups,
             entry_group: if relevant.needs_entry_group() {
                 self.entry_group
@@ -202,12 +243,18 @@ impl AvailabilityInfo {
     }
 
     pub async fn ident(&self) -> Result<Option<RcStr>> {
-        Ok(
-            if let Some(available_chunk_groups) = self.available_chunk_groups {
-                Some(available_chunk_groups.hash().await?.to_string().into())
-            } else {
-                None
-            },
-        )
+        let available = match self.available_chunk_groups {
+            Some(groups) => Some(*groups.hash().await?),
+            None => None,
+        };
+        if let Some(root) = self.isolated_root {
+            // Even an unnamed loader can reach a named group with different factories in the
+            // page and the worker. Keep their HMR and availability-based asset identities apart.
+            let mut hasher = Xxh3Hash64Hasher::new();
+            hasher.write_value(available);
+            hasher.write_ref(&*root.ident_string().await?);
+            return Ok(Some(hasher.finish().to_string().into()));
+        }
+        Ok(available.map(|hash| hash.to_string().into()))
     }
 }

@@ -2571,7 +2571,7 @@ impl Visit<SingleModuleGraphBuilderNode, RefData> for SingleModuleGraphBuilder<'
                     let _span = span.entered();
                     span = tracing::info_span!("traced reference");
                 }
-                ChunkingType::Async => {
+                ChunkingType::Async | ChunkingType::NamedAsync(_) => {
                     let _span = span.entered();
                     span = tracing::info_span!("async reference");
                 }
@@ -4604,6 +4604,7 @@ pub mod tests {
     fn test_chunking_type(kind: &str) -> ChunkingType {
         match kind {
             "async" => ChunkingType::Async,
+            "named" | "other-name" => ChunkingType::NamedAsync(test_named_async_group(kind)),
             "shared" => ChunkingType::Shared {
                 inherit_async: false,
                 merge_tag: None,
@@ -4823,7 +4824,11 @@ pub mod tests {
                     "observed chunk groups must be distinct and sorted"
                 );
                 (
-                    names[module].to_string(),
+                    match module {
+                        ChunkGroupKey::Async(module) => names[module].to_string(),
+                        ChunkGroupKey::NamedAsync { group, .. } => group.name.to_string(),
+                        _ => unreachable!(),
+                    },
                     describe(&relevant.chunk_groups),
                     relevant.needs_entry_group(),
                 )
@@ -4853,7 +4858,7 @@ pub mod tests {
             // The canonical availability must answer every observed test like the original one.
             if let Some(relevant) = info
                 .async_loader_relevant_chunk_groups
-                .get(&by_name[&module])
+                .get(&ChunkGroupKey::Async(by_name[&module]))
                 .await?
             {
                 let chunk_groups = async |availability: AvailabilityInfo| -> Result<Bitset> {
@@ -4924,6 +4929,111 @@ pub mod tests {
         let mut groups = groups.iter().map(|g| g.to_string()).collect::<Vec<_>>();
         groups.sort();
         (module.to_string(), groups, needs_entry_group)
+    }
+
+    fn test_named_async_group(name: &str) -> crate::chunk::NamedAsyncGroup {
+        crate::chunk::NamedAsyncGroup {
+            name: name.into(),
+            layer: Some(rcstr!("browser")),
+        }
+    }
+
+    #[turbo_tasks::function(operation, root)]
+    async fn verify_named_async_realms(
+        graph: ResolvedVc<ModuleGraph>,
+        page_entry: ResolvedVc<Box<dyn Module>>,
+        other_entry: ResolvedVc<Box<dyn Module>>,
+        worker: ResolvedVc<Box<dyn Module>>,
+        common: ResolvedVc<Box<dyn Module>>,
+        page_only: ResolvedVc<Box<dyn Module>>,
+        worker_only: ResolvedVc<Box<dyn Module>>,
+    ) -> Result<Vc<bool>> {
+        let info = graph.chunk_group_info();
+        let page = AvailabilityInfo::root();
+        let worker_availability = page
+            .with_chunk_group(graph, ChunkGroupKey::Isolated(worker))
+            .await?;
+        assert_eq!(worker_availability.isolated_root(), Some(worker));
+        let page_index = info
+            .get_index_of(ChunkGroupKey::Entry(vec![page_entry]))
+            .await? as u32;
+        let worker_index = info.get_index_of(ChunkGroupKey::Isolated(worker)).await? as u32;
+        let other_index = info
+            .get_index_of(ChunkGroupKey::Entry(vec![other_entry]))
+            .await? as u32;
+        for (key, entries, parent) in [
+            (
+                page.named_async_chunk_group_key(test_named_async_group("named")),
+                vec![common, page_only],
+                page_index,
+            ),
+            (
+                worker_availability.named_async_chunk_group_key(test_named_async_group("named")),
+                vec![common, worker_only],
+                worker_index,
+            ),
+            (
+                page.named_async_chunk_group_key(test_named_async_group("other-name")),
+                vec![common],
+                other_index,
+            ),
+            (ChunkGroupKey::Async(common), vec![common], page_index),
+        ] {
+            let group = info.get_chunk_group(key.clone()).await?;
+            assert_eq!(group.entries().collect::<Vec<_>>(), entries);
+            let index = info.get_index_of(key).await? as u32;
+            assert_eq!(
+                info.get_async_loader_ancestor_chunk_groups(index)
+                    .await?
+                    .as_slice(),
+                &[parent]
+            );
+        }
+        Ok(Vc::cell(true))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn named_async_groups_collect_only_targets_in_the_current_runtime() {
+        run_turbo_test(async {
+            let graph = AsyncAvailabilityTest::new(
+                &[
+                    (
+                        "page.js",
+                        &["shared.js", "worker.js", "page-only.js", "ordinary.js"],
+                    ),
+                    ("worker.js", &["shared.js", "worker-only.js"]),
+                    ("shared.js", &["common.js"]),
+                    ("ordinary.js", &["common.js"]),
+                    ("other.js", &["common.js"]),
+                ],
+                &[
+                    ("page.js", "worker.js", "isolated"),
+                    ("page.js", "page-only.js", "named"),
+                    ("worker.js", "worker-only.js", "named"),
+                    ("shared.js", "common.js", "named"),
+                    ("ordinary.js", "common.js", "async"),
+                    ("other.js", "common.js", "other-name"),
+                ],
+                &["page.js", "other.js"],
+                &[],
+            )
+            .await?;
+            assert!(
+                *verify_named_async_realms(
+                    graph.module_graph,
+                    graph.module("page.js"),
+                    graph.module("other.js"),
+                    graph.module("worker.js"),
+                    graph.module("common.js"),
+                    graph.module("page-only.js"),
+                    graph.module("worker-only.js"),
+                )
+                .read_strongly_consistent()
+                .await?
+            );
+            Ok(())
+        })
+        .await;
     }
 
     /// Two pages load the same async module, whose subgraph is disjoint from both pages: the
@@ -5459,8 +5569,8 @@ pub mod tests {
             reaches_activatable: false,
         };
         Ok(Vc::cell(FxHashMap::from_iter([
-            (a, entry(step >= 3)),
-            (b, entry(step >= 2)),
+            (ChunkGroupKey::Async(a), entry(step >= 3)),
+            (ChunkGroupKey::Async(b), entry(step >= 2)),
         ])))
     }
 
@@ -5482,7 +5592,11 @@ pub mod tests {
     ) -> Result<Vc<NarrowedTestResult>> {
         let narrowed = AvailabilityInfo::root()
             .with_entry_group(entry_group)
-            .canonicalize_for_async_loader_with(module_graph, relevant.connect(), module)
+            .canonicalize_for_async_loader_with(
+                module_graph,
+                relevant.connect(),
+                ChunkGroupKey::Async(module),
+            )
             .await?;
         Ok(NarrowedTestResult {
             keeps_entry_group: narrowed.entry_group().is_some(),
@@ -5602,15 +5716,15 @@ pub mod tests {
             .iter()
             .map(|g| g.index)
             .collect();
+        let index_of_a = chunk_group_info
+            .get_index_of(ChunkGroupKey::Async(a))
+            .await? as u32;
         let loader_groups_of_a = chunk_group_info
-            .get_async_loader_ancestor_chunk_groups(*a)
+            .get_async_loader_ancestor_chunk_groups(index_of_a)
             .await?
             .iter()
             .copied()
             .collect();
-        let index_of_a = chunk_group_info
-            .get_index_of(ChunkGroupKey::Async(a))
-            .await? as u32;
         let chunk_group = chunk_group_info
             .get_chunk_group(ChunkGroupKey::Async(a))
             .await?;

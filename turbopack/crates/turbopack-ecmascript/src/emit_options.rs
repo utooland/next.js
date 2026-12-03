@@ -29,6 +29,8 @@ pub struct EcmascriptEmitOptions {
     pub indent: bool,
     /// Whether to emit `// MERGED MODULE: ...` comments in scope-hoisted output.
     pub merged_module_comments: bool,
+    /// Minify the assembled chunk once after sizing its unminified items.
+    pub minify_whole_chunk: bool,
 }
 
 /// The options used when a chunking context doesn't provide `EcmascriptEmitOptions`.
@@ -36,6 +38,7 @@ static DEFAULT: EcmascriptEmitOptions = EcmascriptEmitOptions {
     swc_minify_options: None,
     indent: true,
     merged_module_comments: true,
+    minify_whole_chunk: false,
 };
 
 impl Default for EcmascriptEmitOptions {
@@ -64,7 +67,32 @@ impl EcmascriptEmitOptions {
         &DEFAULT
     }
 
-    /// Look up `EcmascriptEmitOptions` from a chunking context's emit options,
+    pub(crate) async fn for_chunking_context(
+        chunking_context: Vc<Box<dyn ChunkingContext>>,
+    ) -> Result<Option<Vc<Self>>> {
+        let Some(options) = find_emit_option::<Self>(chunking_context.emit_options()).await? else {
+            return Ok(None);
+        };
+        let compresses_with_arrows = options
+            .await?
+            .swc_minify_options
+            .as_ref()
+            .and_then(|options| options.compress.as_ref())
+            .is_some_and(|compress| compress.arrows);
+        // SWC can introduce arrow functions when compressing code already lowered to ES5.
+        if compresses_with_arrows
+            && !*chunking_context
+                .environment()
+                .runtime_versions()
+                .supports_arrow_functions()
+                .await?
+        {
+            return Ok(Some(without_compression_arrows(options)));
+        }
+        Ok(Some(options))
+    }
+
+    /// Look up target-compatible `EcmascriptEmitOptions` from a chunking context's emit options,
     /// falling back to a static default (no minification, indent enabled, comments enabled).
     ///
     /// Returns an `impl Deref<Target = EcmascriptEmitOptions>` — either a `ReadRef` from the
@@ -72,9 +100,7 @@ impl EcmascriptEmitOptions {
     pub async fn get_or_default(
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<impl Deref<Target = EcmascriptEmitOptions>> {
-        let opts =
-            find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options()).await?;
-        Ok(match opts {
+        Ok(match Self::for_chunking_context(chunking_context).await? {
             Some(vc) => Either::Left(vc.await?),
             None => Either::Right(&DEFAULT),
         })
@@ -85,11 +111,9 @@ impl EcmascriptEmitOptions {
     pub async fn get_vc_or_default(
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<Vc<EcmascriptEmitOptions>> {
-        Ok(
-            find_emit_option::<EcmascriptEmitOptions>(chunking_context.emit_options())
-                .await?
-                .unwrap_or_else(|| EcmascriptEmitOptions::default().cell()),
-        )
+        Ok(Self::for_chunking_context(chunking_context)
+            .await?
+            .unwrap_or_else(|| EcmascriptEmitOptions::default().cell()))
     }
 
     /// A hash of all options, stable across runs and platforms.
@@ -98,9 +122,30 @@ impl EcmascriptEmitOptions {
     /// bytes without changing any module's own hash.
     pub fn deterministic_hash(&self) -> u64 {
         let mut hasher = Xxh3StdHasher(Xxh3Hash64Hasher::new());
-        self.hash(&mut hasher);
+        // Preserve the legacy hash for whole-chunk and unminified output.
+        self.swc_minify_options.hash(&mut hasher);
+        self.indent.hash(&mut hasher);
+        self.merged_module_comments.hash(&mut hasher);
+        if self.swc_minify_options.is_some() && !self.minify_whole_chunk {
+            hasher.write_u8(1);
+        }
         hasher.finish()
     }
+}
+
+#[turbo_tasks::function]
+async fn without_compression_arrows(
+    options: Vc<EcmascriptEmitOptions>,
+) -> Result<Vc<EcmascriptEmitOptions>> {
+    let mut options = options.owned().await?;
+    if let Some(compress) = options
+        .swc_minify_options
+        .as_mut()
+        .and_then(|options| options.compress.as_mut())
+    {
+        compress.arrows = false;
+    }
+    Ok(options.cell())
 }
 
 /// Adapts [`Xxh3Hash64Hasher`] to [`std::hash::Hasher`] so that types implementing
@@ -261,6 +306,21 @@ impl EcmascriptEmitOptionsBuilder {
 #[cfg(test)]
 mod tests {
     use super::EcmascriptEmitOptions;
+
+    #[test]
+    fn deterministic_hash_distinguishes_chunk_minification_modes() {
+        let mut options = EcmascriptEmitOptions::default();
+        let unminified = options.deterministic_hash();
+        options.minify_whole_chunk = true;
+        assert_eq!(unminified, options.deterministic_hash());
+
+        let mut options = EcmascriptEmitOptions::builder()
+            .preset_minify_optimal_size()
+            .build();
+        let per_item = options.deterministic_hash();
+        options.minify_whole_chunk = true;
+        assert_ne!(per_item, options.deterministic_hash());
+    }
 
     #[test]
     fn deterministic_hash_distinguishes_minify_presets() {

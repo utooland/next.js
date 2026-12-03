@@ -7,12 +7,12 @@ use turbo_tasks::{ResolvedVc, TryJoinIterExt, Upcast, ValueToString, ValueToStri
 use turbo_tasks_fs::FileSystemPath;
 use turbo_tasks_hash::HashAlgorithm;
 use turbopack_core::{
-    asset::{Asset, AssetContent},
+    asset::{Asset, AssetContent, no_hash_salt},
     chunk::{
         AssetSuffix, Chunk, ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
         ChunkingContext, ContentHashing, EmitOption, EmitOptions, EntryChunkGroupResult,
-        EvaluatableAsset, SourceMapSourceType, UnusedReferences, UrlBehavior,
+        EvaluatableAsset, NamedAsyncGroup, SourceMapSourceType, UnusedReferences, UrlBehavior,
         WorkerConfigurationOptions,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
@@ -503,10 +503,13 @@ impl ChunkingContext for NodeJsChunkingContext {
         extension: RcStr,
     ) -> Result<Vc<FileSystemPath>> {
         let root_path = self.chunk_root_path.clone();
-        let name = ident
-            .output_name(self.root_path.clone(), prefix, extension)
-            .owned()
-            .await?;
+        let mut name = ident
+            .output_name(self.root_path.clone(), prefix, extension.clone())
+            .await?
+            .to_string();
+        if !name.ends_with(extension.as_str()) {
+            name.push_str(&extension);
+        }
         Ok(root_path.join(&name)?.cell())
     }
 
@@ -535,20 +538,22 @@ impl ChunkingContext for NodeJsChunkingContext {
         let this = self.await?;
         let source_path = original_asset_ident.await?.path.clone();
         let basename = source_path.file_name();
-        let ContentHashing::Direct { length } = this.asset_content_hashing;
-        let hash = content
-            .content_hash(self.hash_salt(), HashAlgorithm::Xxh3Hash128Base38)
+        let content_hash = content
+            .content_hash(no_hash_salt(), HashAlgorithm::Xxh3Hash64Hex)
             .await?;
-        let hash = hash
+        let content_hash = content_hash
             .as_ref()
             .context("Missing content when trying to generate the content hash for static asset")?;
-        let short_hash = &hash[..length as usize];
         let asset_path = match source_path.extension() {
             Some(ext) => format!(
-                "{basename}.{short_hash}.{ext}",
+                "{basename}.{content_hash}.{ext}",
                 basename = &basename[..basename.len() - ext.len() - 1],
+                content_hash = &content_hash[..8],
             ),
-            None => format!("{basename}.{short_hash}"),
+            None => format!(
+                "{basename}.{content_hash}",
+                content_hash = &content_hash[..8]
+            ),
         };
 
         let asset_root_path = tag
@@ -736,6 +741,7 @@ impl ChunkingContext for NodeJsChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context: ResolvedVc<Box<dyn ChunkingContext>> =
             Vc::upcast::<Box<dyn ChunkingContext>>(self)
@@ -754,13 +760,15 @@ impl ChunkingContext for NodeJsChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             )
             .to_resolved()
             .await?;
-            let loader_module = ManifestLoaderModule::new(*manifest_asset);
+            let loader_module = ManifestLoaderModule::new(*manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -799,6 +807,7 @@ impl ChunkingContext for NodeJsChunkingContext {
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
         let use_manifest = self.await?.manifest_chunks
             // This guard is in place so that only javascript goes
@@ -808,9 +817,9 @@ impl ChunkingContext for NodeJsChunkingContext {
             )
             .is_some();
         Ok(if use_manifest {
-            ManifestLoaderModule::asset_ident_for(module)
+            ManifestLoaderModule::asset_ident_for(module, group)
         } else {
-            AsyncLoaderModule::asset_ident_for(module)
+            AsyncLoaderModule::asset_ident_for(module, group)
         })
     }
 
