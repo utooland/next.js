@@ -116,6 +116,9 @@ turbopack/crates/turbopack-css/Cargo.toml
   s_91ab1c1d31f850::t_bda30af133ea7b 38
 turbopack/crates/turbo-tasks-fs/src/disk.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 43-44,319,401,427,531-551,629,925,954-1012,1025,1028-1032,1045,1050,1119,1137-1150,1165,1188-1206,1268-1273,1470-1473,1643,1653-1657,1744,1751-1756,2744
+  s_91ab1c1d31f850::t_81098296929bc6 9,15-19,38-40,1976,1984,2001,2068-2069,2072-2073,2080-2081,2088-2093,2096,2162-2187,2189
+  s_91ab1c1d31f850::t_a69915c4f7a540 3-4
+  s_91ab1c1d31f850::t_f826ba2ac5b6e8 2190
 turbopack/crates/turbopack-ecmascript/src/runtime_functions.rs
   s_91ab1c1d31f850::t_bda30af133ea7b 82,92,101-102,106,116,144-145
 turbopack/crates/turbopack-ecmascript/src/emit_options.rs
