@@ -1,0 +1,36 @@
+turbopack/crates/turbopack-tests/tests/execution/turbopack/scope-hoisting/top-level-require-cycle/input/order.js
+  s_25ff79c5f17ccd::t_974475e66b0b9e 1
+turbopack/crates/turbopack-tests/tests/execution/turbopack/scope-hoisting/top-level-require-cycle/input/caller.js
+  s_25ff79c5f17ccd::t_974475e66b0b9e 1-9
+turbopack/crates/turbopack-core/src/module_graph/merged_modules.rs
+  s_25ff79c5f17ccd::t_46865e616976de 605,614,622-632,841-850
+  s_25ff79c5f17ccd::t_2d10a4f6ec1669 851
+turbopack/crates/turbopack-tests/tests/execution/turbopack/scope-hoisting/top-level-require-cycle/options.json
+  s_25ff79c5f17ccd::t_d47c7fb6d16804 1-3
+turbopack/crates/turbopack-tests/tests/execution/turbopack/scope-hoisting/top-level-require-cycle/input/index.js
+  s_25ff79c5f17ccd::t_974475e66b0b9e 1-9
+turbopack/crates/turbopack-tests/tests/execution/turbopack/scope-hoisting/top-level-require-cycle/input/callee.js
+  s_25ff79c5f17ccd::t_974475e66b0b9e 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a68b69024bfb43a57fd4d33863b252c39dfbe6e4",
+  "prompts": {},
+  "sessions": {
+    "s_25ff79c5f17ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25513-9fc6-7511-8e2e-6a47d2cab39d",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_46865e616976de": 9,
+    "t_974475e66b0b9e": 9,
+    "t_be4afa3184ab08": 9,
+    "t_d47c7fb6d16804": 9
+  }
+}
