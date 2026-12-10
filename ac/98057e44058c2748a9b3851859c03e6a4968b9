@@ -1,0 +1,23 @@
+turbopack/crates/turbopack-ecmascript/src/lib.rs
+  s_4014d78c0d95b4::t_9566c4d2c13846 3575-3612
+  s_4014d78c0d95b4::t_9bb27c6db77819 2828-2844,3574
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac98057e44058c2748a9b3851859c03e6a4968b9",
+  "prompts": {},
+  "sessions": {
+    "s_4014d78c0d95b4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ee2-21d9-7ca2-b35b-2de5ccbaecd8",
+        "model": "codex/gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9566c4d2c13846": 9
+  }
+}
