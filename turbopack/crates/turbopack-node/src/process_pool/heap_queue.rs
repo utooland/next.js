@@ -40,6 +40,33 @@ impl<T: Ord> IdleHeapQueue<T> {
         self.idle_changed.notify_waiters();
     }
 
+    pub(super) fn try_take(&self, matches: impl Fn(&T) -> bool) -> Option<T> {
+        let mut heap = self.heap.lock();
+        let index = heap
+            .as_slice()
+            .iter()
+            .position(|idle| matches(&idle.item))?;
+        if index == 0 {
+            return heap.pop().map(|idle| idle.item);
+        }
+        let mut items = std::mem::take(&mut *heap).into_vec();
+        let item = items.swap_remove(index).item;
+        *heap = BinaryHeap::from(items);
+        Some(item)
+    }
+
+    /// Waits for any matching idle item. The caller supplies its own time limit.
+    pub(super) async fn pop_matching(&self, matches: impl Fn(&T) -> bool) -> T {
+        loop {
+            let mut changed = pin!(self.idle_changed.notified());
+            changed.as_mut().enable();
+            if let Some(item) = self.try_take(&matches) {
+                return item;
+            }
+            changed.await;
+        }
+    }
+
     /// Waits for an item and takes it out of the queue.
     ///
     /// Every waiting `pop` is woken when an item is pushed. One of them takes it, and the others

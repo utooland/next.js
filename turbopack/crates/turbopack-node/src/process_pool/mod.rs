@@ -4,7 +4,10 @@ use std::{
     mem::take,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,7 +25,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     process::{Child, ChildStderr, ChildStdout, Command},
     select,
-    sync::Semaphore,
+    sync::{Semaphore, TryAcquireError},
     time::{sleep, timeout},
 };
 use turbo_rcstr::{RcStr, rcstr};
@@ -47,6 +50,29 @@ mod heap_queue;
 mod tests;
 use heap_queue::IdleHeapQueue;
 
+const RESOURCE_SLOTS: usize = 4096;
+const LOCALITY_WAIT: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Copy)]
+struct ResourceTag {
+    slot: usize,
+    value: u64,
+}
+
+impl ResourceTag {
+    fn new(hash: u64) -> Self {
+        Self {
+            slot: hash as usize % RESOURCE_SLOTS,
+            // The slot and quotient together identify the full hash. Zero means empty.
+            value: hash / RESOURCE_SLOTS as u64 + 1,
+        }
+    }
+
+    fn matches(self, history: &[u64]) -> bool {
+        history.get(self.slot) == Some(&self.value)
+    }
+}
+
 struct NodeJsPoolProcess {
     child: Option<Child>,
     connection: TcpStream,
@@ -59,6 +85,7 @@ struct NodeJsPoolProcess {
     recent_stderr: RecentLines,
     debug: bool,
     cpu_time_invested: Duration,
+    resources: Box<[u64]>,
 }
 
 impl Ord for NodeJsPoolProcess {
@@ -445,6 +472,7 @@ impl NodeJsPoolProcess {
             recent_stderr,
             debug,
             cpu_time_invested: Duration::ZERO,
+            resources: Box::default(),
         };
 
         drop(guard);
@@ -652,6 +680,10 @@ pub(crate) struct ChildProcessPool {
     /// idle processes alive after the pool is dropped. Hand out [`Arc::downgrade`]s instead.
     #[turbo_tasks(unsafe_ignore, debug_ignore)]
     idle_processes: Arc<IdleProcessQueue>,
+    /// The most recently assigned resource per slot. Overwriting a hint drops locality
+    /// for the displaced hash without sending a new hash down the timed wait path.
+    #[turbo_tasks(unsafe_ignore, debug_ignore)]
+    seen_resources: Box<[AtomicU64]>,
     /// Semaphore to limit the number of concurrent operations in general
     #[turbo_tasks(unsafe_ignore, debug_ignore)]
     concurrency_semaphore: Arc<Semaphore>,
@@ -729,6 +761,7 @@ impl ChildProcessPool {
             concurrency_semaphore: Arc::new(Semaphore::new(if debug { 1 } else { concurrency })),
             bootup_semaphore: Arc::new(Semaphore::new(1)),
             idle_processes,
+            seen_resources: (0..RESOURCE_SLOTS).map(|_| AtomicU64::new(0)).collect(),
             shared_stdout: Arc::new(Mutex::new(FxIndexSet::default())),
             shared_stderr: Arc::new(Mutex::new(FxIndexSet::default())),
             debug,
@@ -794,14 +827,39 @@ impl NodeBackend for ChildProcessesBackend {
     }
 }
 
+/// Until a worker is acquired, canceling its future must remove the request from the backlog.
+struct PendingOperation<'a> {
+    stats: &'a Mutex<NodeJsPoolStats>,
+    started: bool,
+}
+
+impl Drop for PendingOperation<'_> {
+    fn drop(&mut self) {
+        if !self.started {
+            self.stats.lock().cancel_queued_task();
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl EvaluateOperation for ChildProcessPool {
-    async fn operation(&self) -> Result<Box<dyn Operation>> {
-        // Acquire a running process (handles concurrency limits, boots up the process)
-
+    async fn operation(&self, affinity: Option<u64>) -> Result<Box<dyn Operation>> {
+        self.stats.lock().add_queued_task();
+        let mut pending = PendingOperation {
+            stats: &self.stats,
+            started: false,
+        };
         let operation = {
             let _guard = duration_span!("Node.js operation", blocking = true);
-            let (process, permits) = self.acquire_process().await?;
+            let resource = affinity.map(ResourceTag::new);
+            let (mut process, permits) = self.acquire_process(resource).await?;
+            if let Some(tag) = resource {
+                if process.resources.is_empty() {
+                    process.resources = vec![0; RESOURCE_SLOTS].into_boxed_slice();
+                }
+                process.resources[tag.slot] = tag.value;
+                self.seen_resources[tag.slot].store(tag.value, Ordering::Relaxed);
+            }
             ChildProcessOperation {
                 process: Some(process),
                 permits,
@@ -812,6 +870,8 @@ impl EvaluateOperation for ChildProcessPool {
             }
         };
 
+        // ChildProcessOperation now accounts for this request on completion.
+        pending.started = true;
         Ok(Box::new(operation))
     }
 
@@ -860,12 +920,42 @@ impl EvaluateOperation for ChildProcessPool {
 }
 
 impl ChildProcessPool {
-    async fn acquire_process(&self) -> Result<(NodeJsPoolProcess, AcquiredPermits)> {
-        {
-            self.stats.lock().add_queued_task();
-        }
+    async fn acquire_process(
+        &self,
+        resource: Option<ResourceTag>,
+    ) -> Result<(NodeJsPoolProcess, AcquiredPermits)> {
+        let (concurrency_permit, queued) =
+            match self.concurrency_semaphore.clone().try_acquire_owned() {
+                Ok(permit) => (permit, false),
+                Err(TryAcquireError::NoPermits) => (
+                    self.concurrency_semaphore.clone().acquire_owned().await?,
+                    true,
+                ),
+                Err(err) => return Err(err.into()),
+            };
 
-        let concurrency_permit = self.concurrency_semaphore.clone().acquire_owned().await?;
+        // Preserve the FIFO concurrency queue. Use spare capacity immediately, and give
+        // a request which was queued a bounded chance to reuse any matching worker.
+        if let Some(tag) = resource
+            && self.seen_resources[tag.slot].load(Ordering::Relaxed) == tag.value
+        {
+            let matches = |process: &NodeJsPoolProcess| tag.matches(&process.resources);
+            let preferred = if queued {
+                timeout(LOCALITY_WAIT, self.idle_processes.pop_matching(matches))
+                    .await
+                    .ok()
+            } else {
+                self.idle_processes.try_take(matches)
+            };
+            if let Some(process) = preferred {
+                return Ok((
+                    process,
+                    AcquiredPermits::Idle {
+                        _concurrency_permit: concurrency_permit,
+                    },
+                ));
+            }
+        }
 
         let bootup = async {
             let permit = self.bootup_semaphore.clone().acquire_owned().await;

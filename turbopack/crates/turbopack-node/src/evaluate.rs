@@ -232,8 +232,8 @@ impl EvaluatePool {
         }
     }
 
-    pub(crate) async fn operation(&self) -> Result<Box<dyn Operation>> {
-        self.pool.operation().await
+    pub(crate) async fn operation(&self, affinity: Option<u64>) -> Result<Box<dyn Operation>> {
+        self.pool.operation(affinity).await
     }
 
     #[cfg(all(test, feature = "process_pool", not(target_family = "wasm")))]
@@ -248,7 +248,7 @@ impl EvaluatePool {
 
 #[async_trait::async_trait]
 pub(crate) trait EvaluateOperation: Send + Sync {
-    async fn operation(&self) -> Result<Box<dyn Operation>>;
+    async fn operation(&self, affinity: Option<u64>) -> Result<Box<dyn Operation>>;
     #[cfg(all(test, feature = "process_pool", not(target_family = "wasm")))]
     fn stats(&self) -> PoolStatsSnapshot;
     /// Eagerly spawn a Node.js worker so it's ready when the first [`Self::operation`] is called.
@@ -548,6 +548,7 @@ pub(crate) trait EvaluateContext {
 
 pub(crate) async fn custom_evaluate(
     evaluate_context: impl EvaluateContext,
+    affinity: Option<u64>,
 ) -> Result<Vc<Option<RcStr>>> {
     let cwd = evaluate_context.cwd().owned().await?;
     let args_op = evaluated_args_operation(evaluate_context.args().to_vec(), cwd);
@@ -574,7 +575,7 @@ pub(crate) async fn custom_evaluate(
 
     let operation = FutureRetry::new(
         async || {
-            let mut operation = pool.operation().await?;
+            let mut operation = pool.operation(affinity).await?;
             operation
                 .send(Bytes::from(serde_json::to_vec(
                     &EvalJavaScriptOutgoingMessage::Evaluate { args },
@@ -754,18 +755,21 @@ pub async fn evaluate(
     additional_invalidation: ResolvedVc<Completion>,
     debug: bool,
 ) -> Result<Vc<Option<RcStr>>> {
-    custom_evaluate(BasicEvaluateContext {
-        entries,
-        cwd,
-        env,
-        node_backend,
-        context_source_for_issue,
-        chunking_context,
-        module_graph,
-        args,
-        additional_invalidation,
-        debug,
-    })
+    custom_evaluate(
+        BasicEvaluateContext {
+            entries,
+            cwd,
+            env,
+            node_backend,
+            context_source_for_issue,
+            chunking_context,
+            module_graph,
+            args,
+            additional_invalidation,
+            debug,
+        },
+        None,
+    )
     .await
 }
 

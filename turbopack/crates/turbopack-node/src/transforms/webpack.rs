@@ -1,4 +1,4 @@
-use std::{mem::take, path::Path};
+use std::{hash::BuildHasher, mem::take, path::Path};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -6,7 +6,7 @@ use base64::Engine;
 use bincode::{Decode, Encode};
 use either::Either;
 use futures::try_join;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use serde_with::serde_as;
@@ -617,7 +617,12 @@ impl WebpackLoadersProcessedAsset {
 pub(super) async fn evaluate_webpack_loader(
     webpack_loader_context: WebpackLoaderContext,
 ) -> Result<Vc<Option<RcStr>>> {
-    custom_evaluate(webpack_loader_context).await
+    let ident = webpack_loader_context
+        .context_source_for_issue
+        .ident()
+        .await?;
+    let affinity = FxBuildHasher.hash_one(&ident.path);
+    custom_evaluate(webpack_loader_context, Some(affinity)).await
 }
 
 #[derive(Deserialize, Debug, PartialEq, Eq, Encode, Decode)]
