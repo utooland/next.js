@@ -91,7 +91,7 @@ async fn send_recv(op: &mut Box<dyn Operation>, msg: serde_json::Value) -> Echo 
 async fn test_pool_single_operation() {
     run_once_without_cache_check(&REGISTRATION, async {
         let pool = create_test_pool(2).await.unwrap();
-        let mut op = pool.operation().await.unwrap();
+        let mut op = pool.operation(None).await.unwrap();
 
         let msg = serde_json::json!({"hello": "world"});
         let resp = send_recv(&mut op, msg.clone()).await;
@@ -109,6 +109,199 @@ async fn test_pool_single_operation() {
     .await;
 }
 
+#[test]
+fn resource_tags_do_not_alias_an_empty_or_overwritten_slot() {
+    use super::{RESOURCE_SLOTS, ResourceTag};
+
+    let zero = ResourceTag::new(0);
+    let collision = ResourceTag::new(RESOURCE_SLOTS as u64);
+    let max = ResourceTag::new(u64::MAX);
+    let mut history = vec![0; RESOURCE_SLOTS];
+    assert_eq!(zero.slot, collision.slot);
+    assert!(!zero.matches(&history));
+    assert!(!max.matches(&history));
+    history[zero.slot] = zero.value;
+    assert!(zero.matches(&history));
+    assert!(!collision.matches(&history));
+    history[collision.slot] = collision.value;
+    assert!(collision.matches(&history));
+    assert!(!zero.matches(&history));
+    history[max.slot] = max.value;
+    assert!(max.matches(&history));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn overwritten_hash_does_not_wait_for_locality() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let pool = create_test_pool(1).await.unwrap();
+        let mut owner = pool.operation(Some(0)).await.unwrap();
+        // Queue before releasing the only worker, so these requests take the contended path.
+        // On each request the idle worker holds the colliding tag; the normal path can take
+        // that worker immediately.
+        for hash in [super::RESOURCE_SLOTS as u64, 0] {
+            let operation = tokio::task::unconstrained(pool.operation(Some(hash)));
+            let mut operation = std::pin::pin!(operation);
+            assert!(futures::poll!(operation.as_mut()).is_pending());
+            drop(owner);
+            let std::task::Poll::Ready(result) = futures::poll!(operation.as_mut()) else {
+                panic!("an overwritten resource waited for a preferred worker");
+            };
+            owner = result.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn free_capacity_can_use_an_idle_worker_without_the_resource() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let pool = create_test_pool(2).await.unwrap();
+        let _owner = pool.operation(Some(1)).await.unwrap();
+        let mut other = pool.operation(Some(2)).await.unwrap();
+        let other_pid = send_recv(&mut other, serde_json::Value::Null).await.pid;
+        drop(other);
+        let operation = tokio::task::unconstrained(pool.operation(Some(1)));
+        let mut operation = std::pin::pin!(operation);
+        let std::task::Poll::Ready(result) = futures::poll!(operation.as_mut()) else {
+            panic!("spare capacity waited for the busy worker");
+        };
+        let mut operation = result.unwrap();
+        assert_eq!(
+            send_recv(&mut operation, serde_json::Value::Null).await.pid,
+            other_pid
+        );
+    })
+    .await;
+}
+
+// Both slots are occupied. After the other worker returns, the waiter has its FIFO
+// permit and an idle worker is available, but the matching worker is still busy.
+async fn enter_locality_wait(
+    pool: &EvaluatePool,
+    other: Box<dyn Operation>,
+) -> futures::future::BoxFuture<'_, Result<Box<dyn Operation>>> {
+    let mut waiter = Box::pin(tokio::task::unconstrained(pool.operation(Some(1))));
+    assert!(futures::poll!(waiter.as_mut()).is_pending());
+    assert_eq!(pool.stats().queued_tasks, 3);
+    drop(other);
+    assert!(futures::poll!(waiter.as_mut()).is_pending());
+    assert_eq!(pool.stats().queued_tasks, 2);
+    waiter
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canceling_locality_wait_releases_its_permit_and_backlog_entry() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let pool = create_test_pool(2).await.unwrap();
+        let owner = pool.operation(Some(1)).await.unwrap();
+        let other = pool.operation(Some(2)).await.unwrap();
+        let waiter = enter_locality_wait(&pool, other).await;
+        let before = pool.stats();
+        drop(waiter);
+        let after = pool.stats();
+        assert_eq!(after.queued_tasks, 1);
+        assert_eq!(after.warm_operation_count, before.warm_operation_count);
+        assert_eq!(after.cold_operation_count, before.cold_operation_count);
+
+        let replacement = tokio::time::timeout(Duration::from_secs(5), pool.operation(None))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(replacement);
+        drop(owner);
+        assert_eq!(pool.stats().queued_tasks, 0);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn locality_wait_reuses_a_returning_owner_or_times_out_to_an_idle_worker() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        for release_owner in [true, false] {
+            let pool = create_test_pool(2).await.unwrap();
+            let mut owner = pool.operation(Some(1)).await.unwrap();
+            let owner_pid = send_recv(&mut owner, serde_json::Value::Null).await.pid;
+            let mut other = pool.operation(Some(2)).await.unwrap();
+            let other_pid = send_recv(&mut other, serde_json::Value::Null).await.pid;
+            let waiter = enter_locality_wait(&pool, other).await;
+            let mut owner = Some(owner);
+            let expected = if release_owner {
+                drop(owner.take());
+                owner_pid
+            } else {
+                other_pid
+            };
+            let mut selected = tokio::time::timeout(Duration::from_secs(5), waiter)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                send_recv(&mut selected, serde_json::Value::Null).await.pid,
+                expected
+            );
+            drop(selected);
+            drop(owner);
+            assert_eq!(pool.stats().queued_tasks, 0);
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn locality_keeps_global_fifo_order() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let pool = create_test_pool(1).await.unwrap();
+        let owner = pool.operation(Some(1)).await.unwrap();
+        let mut unrelated = Box::pin(pool.operation(None));
+        let mut sibling = Box::pin(pool.operation(Some(1)));
+        assert!(futures::poll!(&mut unrelated).is_pending());
+        assert!(futures::poll!(&mut sibling).is_pending());
+        drop(owner);
+        assert!(futures::poll!(&mut sibling).is_pending());
+        drop(
+            tokio::time::timeout(Duration::from_secs(5), unrelated)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        drop(
+            tokio::time::timeout(Duration::from_secs(5), sibling)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn can_reuse_either_worker_which_has_seen_the_resource() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let pool = create_test_pool(2).await.unwrap();
+        let mut first = pool.operation(Some(1)).await.unwrap();
+        let first_pid = send_recv(&mut first, serde_json::Value::Null).await.pid;
+        let mut second = pool.operation(Some(1)).await.unwrap();
+        let second_pid = send_recv(&mut second, serde_json::Value::Null).await.pid;
+        assert_ne!(first_pid, second_pid);
+
+        drop(first);
+        let mut use_first = pool.operation(Some(1)).await.unwrap();
+        assert_eq!(
+            send_recv(&mut use_first, serde_json::Value::Null).await.pid,
+            first_pid
+        );
+        drop(second);
+        let mut use_second = pool.operation(Some(1)).await.unwrap();
+        assert_eq!(
+            send_recv(&mut use_second, serde_json::Value::Null)
+                .await
+                .pid,
+            second_pid
+        );
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_pool_process_reuse() {
     run_once_without_cache_check(&REGISTRATION, async {
@@ -116,7 +309,7 @@ async fn test_pool_process_reuse() {
 
         // First operation — spawns a new process.
         let pid1 = {
-            let mut op = pool.operation().await.unwrap();
+            let mut op = pool.operation(None).await.unwrap();
             let resp = send_recv(&mut op, serde_json::json!({"round": 1})).await;
             resp.pid
             // op is dropped here, returning the process to the idle queue.
@@ -128,7 +321,7 @@ async fn test_pool_process_reuse() {
 
         // Second operation — should reuse the same process.
         let pid2 = {
-            let mut op = pool.operation().await.unwrap();
+            let mut op = pool.operation(None).await.unwrap();
             let resp = send_recv(&mut op, serde_json::json!({"round": 2})).await;
             resp.pid
         };
@@ -181,7 +374,7 @@ async fn test_pool_pre_warm() {
 
         // The first operation should pick up the pre-warmed idle process,
         // registering as a warm (not cold) operation.
-        let mut op = pool.operation().await.unwrap();
+        let mut op = pool.operation(None).await.unwrap();
         let resp = send_recv(&mut op, serde_json::json!({"pre_warmed": true})).await;
         assert_eq!(resp.echo, serde_json::json!({"pre_warmed": true}));
 
@@ -212,9 +405,9 @@ async fn test_pool_concurrent_operations() {
         let pid1;
         let pid2;
         {
-            let mut op1 = pool.operation().await.unwrap();
+            let mut op1 = pool.operation(None).await.unwrap();
             // op1 is still held, so the pool must spawn a second process.
-            let mut op2 = pool.operation().await.unwrap();
+            let mut op2 = pool.operation(None).await.unwrap();
             pid1 = send_recv(&mut op1, serde_json::json!({"warmup": 1}))
                 .await
                 .pid;
@@ -235,11 +428,11 @@ async fn test_pool_concurrent_operations() {
         // should each pick up one of the idle processes.
         let (r1, r2) = tokio::join!(
             async {
-                let mut op = pool.operation().await.unwrap();
+                let mut op = pool.operation(None).await.unwrap();
                 send_recv(&mut op, serde_json::json!({"task": "a"})).await
             },
             async {
-                let mut op = pool.operation().await.unwrap();
+                let mut op = pool.operation(None).await.unwrap();
                 send_recv(&mut op, serde_json::json!({"task": "b"})).await
             }
         );
