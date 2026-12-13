@@ -69,6 +69,7 @@ pub async fn make_chunk_group(
         }
     }
 
+    let is_initial_group = matches!(chunk_groups.as_slice(), [ChunkGroup::Entry(_)]);
     let ChunkGroupContent {
         inner,
         availability_info: new_availability_info,
@@ -223,6 +224,7 @@ pub async fn make_chunk_group(
         Vc::cell(chunk_items),
         Vc::cell(chunk_item_batch_groups),
         rcstr!(""),
+        is_initial_group,
     )
     .to_resolved()
     .await?;

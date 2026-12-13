@@ -1052,7 +1052,7 @@ impl ModuleGraph {
         config: StyleGroupsConfig,
     ) -> Result<Vc<StyleGroups>> {
         match &config.algorithm {
-            StyleGroupsAlgorithm::Default => {
+            StyleGroupsAlgorithm::Default | StyleGroupsAlgorithm::EntryCommon { .. } => {
                 compute_style_groups(self, chunking_context, &config).await
             }
             StyleGroupsAlgorithm::Graph {

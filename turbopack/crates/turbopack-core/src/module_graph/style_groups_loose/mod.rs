@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 
 use anyhow::Result;
+use fixedbitset::FixedBitSet;
 use indexmap::map::Entry;
 use rustc_hash::{FxHashMap, FxHashSet};
 use turbo_rcstr::RcStr;
@@ -14,9 +15,10 @@ use crate::{
     module::{Module, StyleModule, StyleType},
     module_graph::{
         GraphTraversalAction, ModuleGraph,
+        chunk_group_info::{ChunkGroup, ChunkGroupEntry},
         module_batch::ModuleOrBatch,
         module_batches::ModuleBatchesGraphEdge,
-        style_groups::{StyleGroups, StyleGroupsConfig, StyleItemInfo},
+        style_groups::{StyleGroups, StyleGroupsAlgorithm, StyleGroupsConfig, StyleItemInfo},
     },
 };
 
@@ -44,6 +46,7 @@ impl ModuleInfo {
 }
 
 struct ChunkGroupState {
+    entry_index: Option<usize>,
     styles: FxIndexSet<ResolvedVc<Box<dyn ChunkableModule>>>,
     /// Number of distinct chunks this chunk group still needs to load. The legacy algorithm
     /// decrements this as it merges items into shared chunks.
@@ -68,7 +71,18 @@ struct StyleCollection {
 async fn collect_style_modules_per_chunk_group(
     module_graph: Vc<ModuleGraph>,
     chunking_context: Vc<Box<dyn ChunkingContext>>,
+    algorithm: &StyleGroupsAlgorithm,
 ) -> Result<StyleCollection> {
+    // Chunk group IDs follow graph traversal, while the common group's CSS order
+    // uses the entry declaration order to break ties.
+    let mut entry_order = FxIndexSet::default();
+    if matches!(algorithm, StyleGroupsAlgorithm::EntryCommon { .. }) {
+        for entry in module_graph.await?.all_chunk_group_entries() {
+            if let ChunkGroupEntry::Entry { modules, .. } = entry {
+                entry_order.insert(modules.clone());
+            }
+        }
+    }
     let all_chunk_groups = module_graph.chunk_group_info().chunk_groups().await?;
     let batches_graph = module_graph
         .module_batches(chunking_context.batching_config())
@@ -162,6 +176,10 @@ async fn collect_style_modules_per_chunk_group(
 
         if !styles.is_empty() {
             chunk_group_state.push(ChunkGroupState {
+                entry_index: match chunk_group {
+                    ChunkGroup::Entry(modules) => entry_order.get_index_of(modules),
+                    _ => None,
+                },
                 requests: styles.len(),
                 styles,
             });
@@ -213,20 +231,143 @@ async fn collect_style_modules_per_chunk_group(
     })
 }
 
+impl StyleCollection {
+    /// A named group combines styles with different sets of consumers. Never pull a
+    /// style used by an async group into an unrelated entry through this union.
+    fn common_entry_items(&self, min_chunks: usize) -> Vec<ChunkItemWithAsyncModuleInfo> {
+        let common: FxIndexMap<_, _> = self
+            .module_info_map
+            .iter()
+            .filter_map(|(&module, info)| {
+                let info = info.as_ref()?;
+                let groups = &info.chunk_group_indices;
+                (groups.len() >= min_chunks
+                    && groups
+                        .keys()
+                        .all(|&idx| self.chunk_group_state[idx].entry_index.is_some()))
+                .then_some((module, info.chunk_item?))
+            })
+            .collect();
+        if common.is_empty() {
+            return Vec::new();
+        }
+
+        let mut entries = self
+            .chunk_group_state
+            .iter()
+            .filter(|group| group.entry_index.is_some())
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|group| group.entry_index);
+        let entry_styles = entries
+            .into_iter()
+            .map(|group| {
+                group
+                    .styles
+                    .iter()
+                    .filter_map(|module| common.get_index_of(module))
+                    .collect()
+            })
+            .collect();
+        order_styles_like_webpack(entry_styles, common.len())
+            .into_iter()
+            .map(|index| common[index])
+            .collect()
+    }
+}
+
+/// MiniCssExtractPlugin chooses the first entry's next style whose predecessors have all been
+/// emitted. For conflicting entry orders, it chooses the style with the fewest unmet predecessors,
+/// using entry order to break ties.
+fn order_styles_like_webpack(mut entry_styles: Vec<Vec<usize>>, style_count: usize) -> Vec<usize> {
+    let mut dependents = vec![FixedBitSet::with_capacity(style_count); style_count];
+    for styles in &mut entry_styles {
+        styles.reverse();
+        let mut later = FixedBitSet::with_capacity(style_count);
+        for &style in styles.iter() {
+            dependents[style].union_with(&later);
+            later.insert(style);
+        }
+    }
+
+    let mut pending = vec![0; style_count];
+    for later in &dependents {
+        for style in later.ones() {
+            pending[style] += 1;
+        }
+    }
+    let mut order = Vec::with_capacity(style_count);
+    let mut emitted = vec![false; style_count];
+    loop {
+        let next = entry_styles
+            .iter_mut()
+            .filter_map(|styles| {
+                while styles.last().is_some_and(|&style| emitted[style]) {
+                    styles.pop();
+                }
+                styles.last().copied()
+            })
+            .min_by_key(|&style| pending[style]);
+        let Some(next) = next else {
+            break;
+        };
+        emitted[next] = true;
+        order.push(next);
+        for dependent in dependents[next].ones() {
+            pending[dependent] -= 1;
+        }
+    }
+    order
+}
+
 pub async fn compute_style_groups(
     module_graph: Vc<ModuleGraph>,
     chunking_context: Vc<Box<dyn ChunkingContext>>,
     config: &StyleGroupsConfig,
 ) -> Result<Vc<StyleGroups>> {
+    let styles =
+        collect_style_modules_per_chunk_group(module_graph, chunking_context, &config.algorithm)
+            .await?;
+    let mut shared_chunk_items = FxHashMap::default();
+    let mut initial_common = None;
+    if let StyleGroupsAlgorithm::EntryCommon { min_chunks } = config.algorithm {
+        let items = styles.common_entry_items(min_chunks);
+        if !items.is_empty() {
+            let batch = ChunkItemBatchWithAsyncModuleInfo::new(items.clone())
+                .to_resolved()
+                .await?;
+            initial_common = Some(batch);
+            for item in items {
+                shared_chunk_items.insert(
+                    item,
+                    StyleItemInfo {
+                        order: None,
+                        batch: Some(batch),
+                    },
+                );
+            }
+        }
+    }
     let StyleCollection {
         module_info_map,
         mut chunk_group_state,
-    } = collect_style_modules_per_chunk_group(module_graph, chunking_context).await?;
+    } = styles;
 
     // Compute the dependents of each module
     let mut module_dependents: FxHashMap<_, Vec<_>> = FxHashMap::default();
+    let mut ordered_modules_with_state = FxIndexMap::default();
     for (&module, info) in &module_info_map {
         let info = info.as_ref().unwrap();
+        // Initial styles are already assigned. Leave mixed initial/async styles
+        // standalone on the async side so availability can omit them per caller.
+        let in_entry = initial_common.is_some()
+            && info
+                .chunk_group_indices
+                .keys()
+                .any(|&idx| chunk_group_state[idx].entry_index.is_some());
+        ordered_modules_with_state.insert(module, in_entry);
+        if in_entry {
+            continue;
+        }
         // Find the shortest chunk group as it's most efficient to iterate
         let (&idx, &start_pos) = info
             .chunk_group_indices
@@ -261,13 +402,6 @@ pub async fn compute_style_groups(
         }
     }
 
-    let mut ordered_modules_with_state = module_info_map
-        .keys()
-        .copied()
-        .map(|m| (m, false))
-        .collect::<FxIndexMap<_, _>>();
-
-    let mut shared_chunk_items = FxHashMap::default();
     for i in 0..ordered_modules_with_state.len() {
         let (&module, processed) = ordered_modules_with_state.get_index_mut(i).unwrap();
         if *processed {
@@ -410,5 +544,28 @@ pub async fn compute_style_groups(
         }
     }
 
-    Ok(StyleGroups { shared_chunk_items }.cell())
+    Ok(StyleGroups {
+        initial_common,
+        shared_chunk_items,
+    }
+    .cell())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::order_styles_like_webpack;
+
+    #[test]
+    fn resolves_css_order_conflicts_by_fewest_unmet_predecessors() {
+        // All three candidates have two unmet predecessors. The first entry wins the tie.
+        assert_eq!(
+            order_styles_like_webpack(vec![vec![0, 1, 2], vec![1, 2, 0], vec![2, 0, 1]], 3),
+            vec![0, 1, 2],
+        );
+        // Here 1 has fewer unmet predecessors than 0. Entry order breaks the next tie.
+        assert_eq!(
+            order_styles_like_webpack(vec![vec![0, 1, 2], vec![1, 2, 0]], 3),
+            vec![1, 0, 2],
+        );
+    }
 }

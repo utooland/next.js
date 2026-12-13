@@ -294,6 +294,7 @@ pub async fn make_chunks(
     chunk_items_or_batches: ResolvedVc<ChunkItemOrBatchWithAsyncModuleInfos>,
     batch_groups: ResolvedVc<ChunkItemBatchGroups>,
     key_prefix: RcStr,
+    is_initial_group: bool,
 ) -> Result<Vc<Chunks>> {
     let chunking_configs = &*chunking_context.chunking_configs().await?;
     let chunk_items_or_batches = chunk_items_or_batches.await?;
@@ -348,10 +349,10 @@ pub async fn make_chunks(
                 if is_style {
                     make_style_production_chunks(
                         chunk_items,
-                        batch_groups.into_iter().collect(),
                         module_graph,
                         chunking_context,
                         chunking_config,
+                        is_initial_group,
                         split_context,
                     )
                     .await?;

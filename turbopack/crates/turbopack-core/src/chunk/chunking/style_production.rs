@@ -6,7 +6,7 @@ use turbo_tasks::{ResolvedVc, Vc};
 
 use crate::{
     chunk::{
-        ChunkItemBatchGroup, ChunkItemWithAsyncModuleInfo, ChunkingConfig, ChunkingContext,
+        ChunkItemWithAsyncModuleInfo, ChunkingConfig, ChunkingContext,
         chunking::{ChunkItemOrBatchWithInfo, SplitContext, make_chunk},
     },
     module_graph::{
@@ -17,10 +17,10 @@ use crate::{
 
 pub async fn make_style_production_chunks(
     chunk_items: Vec<&ChunkItemOrBatchWithInfo>,
-    _batch_groups: Vec<ResolvedVc<ChunkItemBatchGroup>>,
     module_graph: Vc<ModuleGraph>,
     chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
     chunking_config: &ChunkingConfig,
+    is_initial_group: bool,
     mut split_context: SplitContext<'_>,
 ) -> Result<()> {
     let span_outer = tracing::info_span!(
@@ -43,6 +43,49 @@ pub async fn make_style_production_chunks(
         // `StyleItemInfo::order`. Each item's `StyleItemInfo` is fetched once here so the loop
         // below doesn't have to re-query the map.
         let flat_items = flatten_and_sort(chunk_items, &style_groups).await?;
+
+        if is_initial_group && let Some(common) = style_groups.initial_common {
+            let mut uses_common = false;
+            let mut remainder = Vec::new();
+            for (chunk_item, info) in flat_items {
+                if info.and_then(|info| info.batch) == Some(common) {
+                    uses_common = true;
+                } else {
+                    remainder.push(ChunkItemOrBatchWithInfo::ChunkItem {
+                        chunk_item,
+                        size: 0,
+                        asset_ident: rcstr!(""),
+                    });
+                }
+            }
+
+            // The common group precedes entry styles, even when an entry imported
+            // some of its local styles before a shared one.
+            if uses_common {
+                make_chunk(
+                    vec![&ChunkItemOrBatchWithInfo::Batch {
+                        batch: common,
+                        size: 0,
+                    }],
+                    vec![],
+                    vec![],
+                    &mut String::new(),
+                    &mut split_context,
+                )
+                .await?;
+            }
+            if !remainder.is_empty() {
+                make_chunk(
+                    remainder.iter().collect(),
+                    vec![],
+                    vec![],
+                    &mut String::new(),
+                    &mut split_context,
+                )
+                .await?;
+            }
+            return Ok(());
+        }
 
         let mut handled = FxHashSet::default();
         for (chunk_item, info) in &flat_items {
