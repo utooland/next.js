@@ -212,6 +212,7 @@ impl NodeBackend for WorkerThreadsBackend {
                 project_dir,
                 concurrency,
                 debug,
+                ..
             } = options;
 
             Ok(WorkerThreadPool::create(
@@ -231,7 +232,7 @@ impl NodeBackend for WorkerThreadsBackend {
 
 #[async_trait::async_trait]
 impl EvaluateOperation for WorkerThreadPool {
-    async fn operation(&self) -> Result<Box<dyn Operation>> {
+    async fn operation(&self, _affinity: Option<u64>) -> Result<Box<dyn Operation>> {
         let operation = {
             let _guard = duration_span!("Node.js operation", blocking = true);
             let worker_options = self.worker_options.clone();

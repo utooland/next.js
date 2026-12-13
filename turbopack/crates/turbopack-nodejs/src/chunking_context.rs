@@ -442,6 +442,11 @@ impl ChunkingContext for NodeJsChunkingContext {
     }
 
     #[turbo_tasks::function]
+    fn is_development_runtime(&self) -> Vc<bool> {
+        Vc::cell(matches!(self.runtime_type, RuntimeType::Development))
+    }
+
+    #[turbo_tasks::function]
     fn is_nested_async_availability_enabled(&self) -> Vc<bool> {
         Vc::cell(self.enable_nested_async_availability)
     }

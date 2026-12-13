@@ -457,6 +457,12 @@ pub trait ChunkingContext {
         Vc::cell(false)
     }
 
+    /// Whether this context uses the development runtime, independently of HMR support.
+    #[turbo_tasks::function]
+    fn is_development_runtime(self: Vc<Self>) -> Vc<bool> {
+        Vc::cell(false)
+    }
+
     /// Whether generated chunk loaders can accept their own HMR updates.
     #[turbo_tasks::function]
     fn is_hot_module_replacement_enabled(self: Vc<Self>) -> Vc<bool> {
