@@ -212,6 +212,7 @@ impl NodeBackend for WorkerThreadsBackend {
                 project_dir,
                 concurrency,
                 debug,
+                ..
             } = options;
 
             Ok(WorkerThreadPool::create(

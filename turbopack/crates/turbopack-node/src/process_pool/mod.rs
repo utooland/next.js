@@ -684,6 +684,7 @@ pub(crate) struct ChildProcessPool {
     /// for the displaced hash without sending a new hash down the timed wait path.
     #[turbo_tasks(unsafe_ignore, debug_ignore)]
     seen_resources: Box<[AtomicU64]>,
+    wait_for_locality: bool,
     /// Semaphore to limit the number of concurrent operations in general
     #[turbo_tasks(unsafe_ignore, debug_ignore)]
     concurrency_semaphore: Arc<Semaphore>,
@@ -701,20 +702,10 @@ pub(crate) struct ChildProcessPool {
 }
 
 impl ChildProcessPool {
-    /// * debug: Whether to automatically enable Node's `--inspect-brk` when spawning it. Note:
-    ///   automatically overrides concurrency to 1.
-    fn create(
-        cwd: PathBuf,
-        entrypoint: PathBuf,
-        env: FxHashMap<RcStr, RcStr>,
-        assets_for_source_mapping: ResolvedVc<AssetsForSourceMapping>,
-        assets_root: FileSystemPath,
-        project_dir: FileSystemPath,
-        concurrency: usize,
-        debug: bool,
-        pool_options: NodePoolOptions,
-    ) -> EvaluatePool {
-        Self::new(
+    /// Must be called within a Tokio runtime: this starts the task that stops expired idle
+    /// processes. Debug mode starts Node with `--inspect-brk` and limits concurrency to one.
+    fn new(options: CreatePoolOptions, pool_options: NodePoolOptions) -> Self {
+        let CreatePoolOptions {
             cwd,
             entrypoint,
             env,
@@ -723,24 +714,8 @@ impl ChildProcessPool {
             project_dir,
             concurrency,
             debug,
-            pool_options,
-        )
-        .into_evaluate_pool()
-    }
-
-    /// Must be called within a Tokio runtime: this starts the task that stops expired idle
-    /// processes.
-    fn new(
-        cwd: PathBuf,
-        entrypoint: PathBuf,
-        env: FxHashMap<RcStr, RcStr>,
-        assets_for_source_mapping: ResolvedVc<AssetsForSourceMapping>,
-        assets_root: FileSystemPath,
-        project_dir: FileSystemPath,
-        concurrency: usize,
-        debug: bool,
-        pool_options: NodePoolOptions,
-    ) -> Self {
+            wait_for_locality,
+        } = options;
         let idle_processes = Arc::new(IdleProcessQueue::new());
         let stats: Arc<Mutex<NodeJsPoolStats>> = Default::default();
         spawn_idle_reaper(&idle_processes, pool_options, {
@@ -761,6 +736,7 @@ impl ChildProcessPool {
             concurrency_semaphore: Arc::new(Semaphore::new(if debug { 1 } else { concurrency })),
             bootup_semaphore: Arc::new(Semaphore::new(1)),
             idle_processes,
+            wait_for_locality,
             seen_resources: (0..RESOURCE_SLOTS).map(|_| AtomicU64::new(0)).collect(),
             shared_stdout: Arc::new(Mutex::new(FxIndexSet::default())),
             shared_stderr: Arc::new(Mutex::new(FxIndexSet::default())),
@@ -800,30 +776,9 @@ impl NodeBackend for ChildProcessesBackend {
 
     fn create_pool(&self, options: CreatePoolOptions) -> CreatePoolFuture {
         let pool_options = self.pool_options;
-        Box::pin(async move {
-            let CreatePoolOptions {
-                cwd,
-                entrypoint,
-                env,
-                assets_for_source_mapping,
-                assets_root,
-                project_dir,
-                concurrency,
-                debug,
-            } = options;
-
-            Ok(ChildProcessPool::create(
-                cwd,
-                entrypoint,
-                env,
-                assets_for_source_mapping,
-                assets_root,
-                project_dir,
-                concurrency,
-                debug,
-                pool_options,
-            ))
-        })
+        Box::pin(
+            async move { Ok(ChildProcessPool::new(options, pool_options).into_evaluate_pool()) },
+        )
     }
 }
 
@@ -934,13 +889,13 @@ impl ChildProcessPool {
                 Err(err) => return Err(err.into()),
             };
 
-        // Preserve the FIFO concurrency queue. Use spare capacity immediately, and give
-        // a request which was queued a bounded chance to reuse any matching worker.
+        // Prefer a matching idle worker in both modes. Only queued production requests
+        // can delay work for a busy worker to return.
         if let Some(tag) = resource
             && self.seen_resources[tag.slot].load(Ordering::Relaxed) == tag.value
         {
             let matches = |process: &NodeJsPoolProcess| tag.matches(&process.resources);
-            let preferred = if queued {
+            let preferred = if queued && self.wait_for_locality {
                 timeout(LOCALITY_WAIT, self.idle_processes.pop_matching(matches))
                     .await
                     .ok()

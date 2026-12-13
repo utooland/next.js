@@ -423,6 +423,8 @@ pub(crate) async fn get_evaluate_pool(
                 available_parallelism().map_or(1, |v| v.get())
             },
             debug,
+            #[cfg(all(feature = "process_pool", not(target_family = "wasm")))]
+            wait_for_locality: !*chunking_context.is_development_runtime().await?,
         })
         .await?;
     pool.pre_warm();

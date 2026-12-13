@@ -15,7 +15,7 @@ use turbo_tasks_testing::{Registration, register, run_once_without_cache_check};
 
 use crate::{
     AssetsForSourceMapping,
-    backend::NodePoolOptions,
+    backend::{CreatePoolOptions, NodePoolOptions},
     evaluate::{EvaluatePool, Operation},
     process_pool::{ChildProcessPool, IdleProcessQueue},
 };
@@ -28,7 +28,7 @@ fn test_worker(name: &str) -> PathBuf {
 
 /// Create a pool backed by the given test worker JS file.
 async fn create_pool(worker: &str, concurrency: usize) -> Result<EvaluatePool> {
-    Ok(create_pool_with_queue(worker, concurrency).await?.0)
+    Ok(create_pool_with_queue(worker, concurrency, true).await?.0)
 }
 
 /// Create a pool backed by the given test worker JS file, together with a weak reference to its
@@ -36,6 +36,7 @@ async fn create_pool(worker: &str, concurrency: usize) -> Result<EvaluatePool> {
 async fn create_pool_with_queue(
     worker: &str,
     concurrency: usize,
+    wait_for_locality: bool,
 ) -> Result<(EvaluatePool, Weak<IdleProcessQueue>)> {
     let vfs = VirtualFileSystem::new();
     let fs: Vc<Box<dyn turbo_tasks_fs::FileSystem>> = Vc::upcast(vfs);
@@ -49,14 +50,17 @@ async fn create_pool_with_queue(
     let assets = assets.to_resolved().await?;
 
     let pool = ChildProcessPool::new(
-        std::env::current_dir()?,
-        test_worker(worker),
-        FxHashMap::default(),
-        assets,
-        root_path.clone(),
-        root_path,
-        concurrency,
-        false,
+        CreatePoolOptions {
+            cwd: std::env::current_dir()?,
+            entrypoint: test_worker(worker),
+            env: FxHashMap::default(),
+            assets_for_source_mapping: assets,
+            assets_root: root_path.clone(),
+            project_dir: root_path,
+            concurrency,
+            debug: false,
+            wait_for_locality,
+        },
         // No idle process expires within a test.
         NodePoolOptions {
             idle_timeout: Duration::from_secs(3600),
@@ -169,6 +173,47 @@ async fn free_capacity_can_use_an_idle_worker_without_the_resource() {
         assert_eq!(
             send_recv(&mut operation, serde_json::Value::Null).await.pid,
             other_pid
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_dev_request_prefers_an_idle_owner_but_never_waits_for_one() {
+    run_once_without_cache_check(&REGISTRATION, async {
+        let (pool, _) = create_pool_with_queue("pool_test_worker.js", 2, false)
+            .await
+            .unwrap();
+        let mut owner = pool.operation(Some(1)).await.unwrap();
+        let owner_pid = send_recv(&mut owner, serde_json::Value::Null).await.pid;
+        let mut other = pool.operation(Some(2)).await.unwrap();
+        let other_pid = send_recv(&mut other, serde_json::Value::Null).await.pid;
+
+        let mut waiter = Box::pin(tokio::task::unconstrained(pool.operation(Some(1))));
+        assert!(futures::poll!(&mut waiter).is_pending());
+        drop(other);
+        let std::task::Poll::Ready(result) = futures::poll!(&mut waiter) else {
+            panic!("queued dev request waited for a busy worker");
+        };
+        let mut fallback = result.unwrap();
+        assert_eq!(
+            send_recv(&mut fallback, serde_json::Value::Null).await.pid,
+            other_pid
+        );
+
+        // Only the original worker has seen resource 3. Prefer it when both are idle.
+        drop(owner);
+        let mut owner = pool.operation(Some(3)).await.unwrap();
+        assert_eq!(
+            send_recv(&mut owner, serde_json::Value::Null).await.pid,
+            owner_pid
+        );
+        drop(owner);
+        drop(fallback);
+        let mut preferred = pool.operation(Some(3)).await.unwrap();
+        assert_eq!(
+            send_recv(&mut preferred, serde_json::Value::Null).await.pid,
+            owner_pid
         );
     })
     .await;
@@ -507,7 +552,7 @@ async fn test_pool_pre_warm_failure() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_pool_drop_during_pre_warm() {
     run_once_without_cache_check(&REGISTRATION, async {
-        let (pool, idle_processes) = create_pool_with_queue("pool_test_worker.js", 2)
+        let (pool, idle_processes) = create_pool_with_queue("pool_test_worker.js", 2, true)
             .await
             .unwrap();
 

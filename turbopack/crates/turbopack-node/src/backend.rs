@@ -32,6 +32,8 @@ pub struct CreatePoolOptions {
     pub(crate) project_dir: FileSystemPath,
     pub(crate) concurrency: usize,
     pub(crate) debug: bool,
+    #[cfg(all(feature = "process_pool", not(target_family = "wasm")))]
+    pub(crate) wait_for_locality: bool,
 }
 
 pub(crate) type CreatePoolFuture =
