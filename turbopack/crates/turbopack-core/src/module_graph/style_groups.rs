@@ -43,6 +43,8 @@ pub enum StyleGroupsAlgorithm {
         /// See `experimental.cssChunking.weightDistribution` in Next.js.
         weight_distribution: F32TaskInput,
     },
+    /// Use a named common group for initial styles and loose grouping for async styles.
+    EntryCommon { min_chunks: usize },
 }
 
 impl StyleGroupsAlgorithm {
@@ -84,6 +86,8 @@ pub struct StyleItemInfo {
 /// single shared chunk. `StyleGroups` specifies how chunk items are grouped together.
 #[turbo_tasks::value(shared)]
 pub struct StyleGroups {
+    /// Initial styles shared by all entries that reference at least one member.
+    pub initial_common: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>,
     /// Per-item info keyed by chunk item.
     ///
     /// The loose algorithm only inserts items it actively grouped into shared chunks (everything
@@ -98,5 +102,9 @@ pub struct StyleGroups {
 pub(super) fn make_style_groups(
     shared_chunk_items: FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
 ) -> Vc<StyleGroups> {
-    StyleGroups { shared_chunk_items }.cell()
+    StyleGroups {
+        initial_common: None,
+        shared_chunk_items,
+    }
+    .cell()
 }
