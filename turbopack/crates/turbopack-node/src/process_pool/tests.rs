@@ -210,11 +210,14 @@ async fn queued_dev_request_prefers_an_idle_owner_but_never_waits_for_one() {
         );
         drop(owner);
         drop(fallback);
-        let mut preferred = pool.operation(Some(3)).await.unwrap();
-        assert_eq!(
-            send_recv(&mut preferred, serde_json::Value::Null).await.pid,
-            owner_pid
-        );
+        // Exercise both owners so the normal heap order cannot satisfy both requests.
+        for (resource, expected_pid) in [(3, owner_pid), (2, other_pid)] {
+            let mut preferred = pool.operation(Some(resource)).await.unwrap();
+            assert_eq!(
+                send_recv(&mut preferred, serde_json::Value::Null).await.pid,
+                expected_pid
+            );
+        }
     })
     .await;
 }
