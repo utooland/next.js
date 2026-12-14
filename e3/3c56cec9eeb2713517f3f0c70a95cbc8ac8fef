@@ -1,0 +1,23 @@
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/chunk.rs
+  s_876d054abaec02::t_864aa98832eecb 8,14-15,45,51-52,78,86-115,436-449,478-482,515-530
+  s_876d054abaec02::t_3e6b72fd0dc7bc 531
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e33c56cec9eeb2713517f3f0c70a95cbc8ac8fef",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_864aa98832eecb": 1
+  }
+}
