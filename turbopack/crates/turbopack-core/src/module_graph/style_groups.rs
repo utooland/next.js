@@ -88,6 +88,9 @@ pub struct StyleItemInfo {
 pub struct StyleGroups {
     /// Initial styles shared by all entries that reference at least one member.
     pub initial_common: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>,
+    /// Identical leading styles after removing the initial common batch from
+    /// its consumers. These items retain their independent async availability.
+    pub common_remainder_prefix: Vec<ChunkItemWithAsyncModuleInfo>,
     /// Per-item info keyed by chunk item.
     ///
     /// The loose algorithm only inserts items it actively grouped into shared chunks (everything
@@ -104,6 +107,7 @@ pub(super) fn make_style_groups(
 ) -> Vc<StyleGroups> {
     StyleGroups {
         initial_common: None,
+        common_remainder_prefix: Vec::new(),
         shared_chunk_items,
     }
     .cell()

@@ -575,6 +575,13 @@ pub trait ChunkItem: OutputAssetsReference {
         self.asset_ident()
     }
 
+    /// Whether this item emits imports at the beginning of its containing
+    /// chunk, preventing an order-preserving split of that chunk.
+    #[turbo_tasks::function]
+    fn has_hoisted_imports(self: Vc<Self>) -> Vc<bool> {
+        Vc::cell(false)
+    }
+
     /// The type of chunk this item should be assembled into.
     fn ty(&self) -> Vc<Box<dyn ChunkType>>;
 

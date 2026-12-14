@@ -6,7 +6,7 @@ use turbo_tasks::{ResolvedVc, Vc};
 
 use crate::{
     chunk::{
-        ChunkItemWithAsyncModuleInfo, ChunkingConfig, ChunkingContext,
+        ChunkItem, ChunkItemWithAsyncModuleInfo, ChunkingConfig, ChunkingContext,
         chunking::{ChunkItemOrBatchWithInfo, SplitContext, make_chunk},
     },
     module_graph::{
@@ -51,22 +51,40 @@ pub async fn make_style_production_chunks(
                 if info.and_then(|info| info.batch) == Some(common) {
                     uses_common = true;
                 } else {
-                    remainder.push(ChunkItemOrBatchWithInfo::ChunkItem {
-                        chunk_item,
-                        size: 0,
-                        asset_ident: rcstr!(""),
-                    });
+                    remainder.push(chunk_item);
                 }
             }
 
-            // The common group precedes entry styles, even when an entry imported
-            // some of its local styles before a shared one.
+            // Verify the actual entry order after availability filtering.
+            // An external @import anywhere in the remainder would move across
+            // the split because CSS emits it at the top of the file.
+            let prefix = &style_groups.common_remainder_prefix;
+            let mut split = 0;
+            if uses_common && !prefix.is_empty() && remainder.starts_with(prefix) {
+                split = prefix.len();
+                for item in &remainder {
+                    if *item.chunk_item.has_hoisted_imports().await? {
+                        split = 0;
+                        break;
+                    }
+                }
+            }
+            let items: Vec<_> = remainder
+                .into_iter()
+                .map(|chunk_item| ChunkItemOrBatchWithInfo::ChunkItem {
+                    chunk_item,
+                    size: 0,
+                    asset_ident: rcstr!(""),
+                })
+                .collect();
+            let (prefix, remainder) = items.split_at(split);
             if uses_common {
+                let batch = ChunkItemOrBatchWithInfo::Batch {
+                    batch: common,
+                    size: 0,
+                };
                 make_chunk(
-                    vec![&ChunkItemOrBatchWithInfo::Batch {
-                        batch: common,
-                        size: 0,
-                    }],
+                    std::iter::once(&batch).chain(prefix).collect(),
                     vec![],
                     vec![],
                     &mut String::new(),
