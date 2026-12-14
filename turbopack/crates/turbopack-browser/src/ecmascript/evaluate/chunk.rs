@@ -5,13 +5,14 @@ use either::Either;
 use indoc::writedoc;
 use serde::Serialize;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{ResolvedVc, TryJoinIterExt, ValueToString, Vc, turbobail};
+use turbo_tasks::{FxIndexSet, ResolvedVc, TryJoinIterExt, ValueToString, Vc, turbobail};
 use turbo_tasks_fs::{File, FileContent, FileSystemPath};
 use turbo_tasks_hash::HashAlgorithm;
 use turbopack_core::{
     asset::{Asset, AssetContent},
     chunk::{
-        ChunkData, ChunkingContext, ChunksData, EvaluatableAssets, ModuleChunkItemIdExt, ModuleId,
+        Chunk, ChunkData, ChunkingContext, ChunksData, EvaluatableAssets, ModuleChunkItemIdExt,
+        ModuleId,
     },
     code_builder::{Code, CodeBuilder},
     ident::AssetIdent,
@@ -41,12 +42,14 @@ use crate::{
 /// IDs onto the browser-global chunk queue, which the shared
 /// [`crate::ecmascript::evaluate::runtime::EcmascriptBrowserRuntimeChunk`] drains.
 #[turbo_tasks::value(shared)]
-#[derive(ValueToString)]
+#[derive(Clone, ValueToString)]
 #[value_to_string("Ecmascript Browser Evaluate Chunk")]
 pub struct EcmascriptBrowserEvaluateChunk {
     chunking_context: ResolvedVc<BrowserChunkingContext>,
     ident: ResolvedVc<AssetIdent>,
     other_chunks: ResolvedVc<OutputAssets>,
+    /// Entry-private registrations emitted before this bootstrap, in their original order.
+    pub embedded_chunks: Vec<ResolvedVc<EcmascriptBrowserChunk>>,
     evaluatable_assets: ResolvedVc<EvaluatableAssets>,
     // TODO(sokra): It's weird to use ModuleGraph here, we should convert evaluatable_assets to a
     // list of chunk items before passing it to this struct.
@@ -72,11 +75,42 @@ impl EcmascriptBrowserEvaluateChunk {
             chunking_context,
             ident,
             other_chunks,
+            embedded_chunks: Vec::new(),
             evaluatable_assets,
             module_graph,
             include_worker_manifest,
         }
         .cell()
+    }
+
+    /// The caller must ensure these registrations are exclusive to this browser entry.
+    /// They no longer have separate files or appear in the runtime's otherChunks list.
+    #[turbo_tasks::function]
+    pub async fn with_embedded_chunks(
+        &self,
+        embedded_chunks: Vec<ResolvedVc<EcmascriptBrowserChunk>>,
+    ) -> Result<Vc<Self>> {
+        let mut selected: FxIndexSet<_> = embedded_chunks.into_iter().collect();
+        let mut embedded_chunks = Vec::with_capacity(selected.len());
+        let mut other_chunks = Vec::new();
+        for &asset in self.other_chunks.await?.iter() {
+            if let Some(chunk) = ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(asset)
+                && selected.swap_remove(&chunk)
+            {
+                embedded_chunks.push(chunk);
+            } else {
+                other_chunks.push(asset);
+            }
+        }
+        if !selected.is_empty() || !self.embedded_chunks.is_empty() {
+            turbobail!("Expected registrations from an unmodified browser entry");
+        }
+        Ok(Self {
+            other_chunks: ResolvedVc::cell(other_chunks),
+            embedded_chunks,
+            ..self.clone()
+        }
+        .cell())
     }
 
     #[turbo_tasks::function]
@@ -399,6 +433,20 @@ impl EcmascriptBrowserEvaluateChunk {
             )?;
         }
 
+        // Keep the original factory wrappers and source maps. These registrations share
+        // the entry's current script and must run before the runtime can evaluate the entry.
+        if !this.embedded_chunks.is_empty() {
+            let mut combined = CodeBuilder::new(
+                *this.chunking_context.debug_ids_enabled().await?,
+                source_map_generation_options,
+            );
+            for chunk in &this.embedded_chunks {
+                combined.push_code(&*chunk.own_content().code().await?)?;
+                combined += ";\n";
+            }
+            combined.push_code(&code)?;
+            code = combined.build();
+        }
         Ok(code.cell())
     }
 
@@ -427,6 +475,11 @@ impl EcmascriptBrowserEvaluateChunk {
                 .await?,
         );
 
+        for chunk in &self.embedded_chunks {
+            ident
+                .modifiers
+                .push(chunk.chunk().ident().to_string().owned().await?);
+        }
         Ok(ident.into_vc())
     }
 
@@ -458,6 +511,23 @@ impl OutputAssetsReference for EcmascriptBrowserEvaluateChunk {
         }
 
         references.extend(this.other_chunks.await?.iter().copied());
+
+        if !this.embedded_chunks.is_empty() {
+            // Reference the underlying chunks, not the browser output wrappers. The latter
+            // would emit a separate source map for a file that no longer exists.
+            let embedded = this
+                .embedded_chunks
+                .iter()
+                .map(async |chunk| Ok(ResolvedVc::upcast(chunk.chunk().to_resolved().await?)))
+                .try_join()
+                .await?;
+            return Ok(OutputAssetsWithReferenced {
+                assets: ResolvedVc::cell(references),
+                referenced_assets: OutputAssets::empty_resolved(),
+                references: ResolvedVc::cell(embedded),
+            }
+            .cell());
+        }
 
         Ok(OutputAssetsWithReferenced::from_assets(Vc::cell(
             references,
