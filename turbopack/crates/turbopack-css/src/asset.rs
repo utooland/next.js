@@ -263,6 +263,17 @@ impl OutputAssetsReference for CssModuleChunkItem {
 #[turbo_tasks::value_impl]
 impl ChunkItem for CssModuleChunkItem {
     #[turbo_tasks::function]
+    async fn has_hoisted_imports(self: Vc<Self>) -> Result<Vc<bool>> {
+        Ok(Vc::cell(
+            self.content()
+                .await?
+                .imports
+                .iter()
+                .any(|import| matches!(import, CssImport::External(_))),
+        ))
+    }
+
+    #[turbo_tasks::function]
     fn asset_ident(&self) -> Vc<AssetIdent> {
         self.module.ident()
     }

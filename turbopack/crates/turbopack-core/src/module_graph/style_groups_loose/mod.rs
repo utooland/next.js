@@ -232,6 +232,48 @@ async fn collect_style_modules_per_chunk_group(
 }
 
 impl StyleCollection {
+    /// Mixed initial and lazy imports stay out of the named batch. If every
+    /// consumer starts its remaining CSS with the same items, we can append
+    /// them to the shared file without changing the cascade or lazy groups.
+    fn common_remainder_prefix(
+        &self,
+        common: &FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
+    ) -> Vec<ChunkItemWithAsyncModuleInfo> {
+        let mut prefix: Option<Vec<_>> = None;
+        for group in &self.chunk_group_state {
+            if group.entry_index.is_none() {
+                continue;
+            }
+            let items = group.styles.iter().map(|module| {
+                self.module_info_map[module]
+                    .as_ref()
+                    .unwrap()
+                    .chunk_item
+                    .unwrap()
+            });
+            if !items.clone().any(|item| common.contains_key(&item)) {
+                continue;
+            }
+            let remainder = items.filter(|item| !common.contains_key(item));
+            let shared = if let Some(shared) = &mut prefix {
+                let len = shared
+                    .iter()
+                    .copied()
+                    .zip(remainder)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                shared.truncate(len);
+                shared
+            } else {
+                prefix.insert(remainder.collect())
+            };
+            if shared.is_empty() {
+                break;
+            }
+        }
+        prefix.unwrap_or_default()
+    }
+
     /// A named group combines styles with different sets of consumers. Never pull a
     /// style used by an async group into an unrelated entry through this union.
     fn common_entry_items(&self, min_chunks: usize) -> Vec<ChunkItemWithAsyncModuleInfo> {
@@ -329,6 +371,7 @@ pub async fn compute_style_groups(
             .await?;
     let mut shared_chunk_items = FxHashMap::default();
     let mut initial_common = None;
+    let mut common_remainder_prefix = Vec::new();
     if let StyleGroupsAlgorithm::EntryCommon { min_chunks } = config.algorithm {
         let items = styles.common_entry_items(min_chunks);
         if !items.is_empty() {
@@ -345,6 +388,7 @@ pub async fn compute_style_groups(
                     },
                 );
             }
+            common_remainder_prefix = styles.common_remainder_prefix(&shared_chunk_items);
         }
     }
     let StyleCollection {
@@ -546,6 +590,7 @@ pub async fn compute_style_groups(
 
     Ok(StyleGroups {
         initial_common,
+        common_remainder_prefix,
         shared_chunk_items,
     }
     .cell())
