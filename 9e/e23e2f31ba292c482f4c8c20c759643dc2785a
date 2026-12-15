@@ -1,0 +1,26 @@
+turbopack/crates/turbopack-node/src/transforms/webpack.rs
+  s_876d054abaec02::t_9f37e967306c7d 666,860,870-875
+turbopack/crates/turbopack-node/js/src/transforms/transforms.ts
+  s_876d054abaec02::t_40adc77699113e 12
+turbopack/crates/turbopack-node/js/src/transforms/webpack-loaders.ts
+  s_876d054abaec02::t_9f37e967306c7d 26,618
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9ee23e2f31ba292c482f4c8c20c759643dc2785a",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_9f37e967306c7d": 33
+  }
+}
