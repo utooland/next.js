@@ -290,22 +290,25 @@ function updateChunksPhase(
   return { disposedModules }
 }
 
-function applyUpdate(update: PartialUpdate) {
+function applyUpdate(chunkListPath: ChunkListPath, update: PartialUpdate) {
   switch (update.type) {
     case 'ChunkListUpdate':
-      applyChunkListUpdate(update)
+      applyChunkListUpdate(chunkListPath, update)
       break
     default:
       invariant(update, (update) => `Unknown update type: ${update.type}`)
   }
 }
 
-function applyChunkListUpdate(update: ChunkListUpdate) {
+function applyChunkListUpdate(
+  chunkListPath: ChunkListPath,
+  update: ChunkListUpdate
+) {
   if (update.merged != null) {
     for (const merged of update.merged) {
       switch (merged.type) {
         case 'EcmascriptMergedUpdate':
-          applyEcmascriptMergedUpdate(merged)
+          applyEcmascriptMergedUpdate(chunkListPath, merged)
           break
         default:
           invariant(merged, (merged) => `Unknown merged type: ${merged.type}`)
@@ -346,7 +349,10 @@ function applyChunkListUpdate(update: ChunkListUpdate) {
   }
 }
 
-function applyEcmascriptMergedUpdate(update: EcmascriptMergedUpdate) {
+function applyEcmascriptMergedUpdate(
+  chunkListPath: ChunkListPath,
+  update: EcmascriptMergedUpdate
+) {
   // Browser-specific chunk management phase
   const { entries = {}, chunks = {} } = update
   const { added, modified, chunksAdded, chunksDeleted } = computeChangedModules(
@@ -354,6 +360,18 @@ function applyEcmascriptMergedUpdate(update: EcmascriptMergedUpdate) {
     chunks,
     chunkModulesMap
   )
+  // A deleted chunk left this list. Other loaded lists can still use it.
+  // Partial updates, in contrast, change the contents of the chunk itself.
+  for (const path of chunksAdded.keys()) {
+    if (chunks[path].type === 'added') addChunkToList(chunkListPath, path)
+  }
+  for (const path of chunksDeleted.keys()) {
+    if (chunks[path].type === 'deleted') {
+      if (!removeChunkFromList(chunkListPath, path)) {
+        chunksDeleted.delete(path)
+      }
+    }
+  }
   const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted)
 
   // Use shared HMR update implementation
@@ -371,8 +389,7 @@ function applyEcmascriptMergedUpdate(update: EcmascriptMergedUpdate) {
 function handleApply(chunkListPath: ChunkListPath, update: ServerMessage) {
   switch (update.type) {
     case 'partial': {
-      // This indicates that the update is can be applied to the current state of the application.
-      applyUpdate(update.instruction)
+      applyUpdate(chunkListPath, update.instruction)
       break
     }
     case 'restart': {
@@ -407,8 +424,9 @@ function removeModuleFromChunk(
   moduleId: ModuleId,
   chunkPath: ChunkPath
 ): boolean {
-  const moduleChunks = moduleChunksMap.get(moduleId)!
-  moduleChunks.delete(chunkPath)
+  // Multiple lists can report the same partial update.
+  const moduleChunks = moduleChunksMap.get(moduleId)
+  if (!moduleChunks?.delete(chunkPath)) return false
 
   const chunkModules = chunkModulesMap.get(chunkPath)!
   chunkModules.delete(moduleId)
@@ -426,6 +444,22 @@ function removeModuleFromChunk(
   return noRemainingChunks
 }
 
+function addChunkToList(list: ChunkListPath, chunk: ChunkPath) {
+  chunkListChunksMap.get(list)!.add(chunk)
+  let lists = chunkChunkListsMap.get(chunk)
+  if (!lists) chunkChunkListsMap.set(chunk, (lists = new Set()))
+  lists.add(list)
+}
+
+/** Returns true when the chunk no longer belongs to any loaded list. */
+function removeChunkFromList(list: ChunkListPath, chunk: ChunkPath): boolean {
+  chunkListChunksMap.get(list)?.delete(chunk)
+  const lists = chunkChunkListsMap.get(chunk)
+  if (!lists?.delete(list) || lists.size > 0) return false
+  chunkChunkListsMap.delete(chunk)
+  return true
+}
+
 /**
  * Disposes of a chunk list and its corresponding exclusive chunks.
  */
@@ -434,17 +468,12 @@ function disposeChunkList(chunkListPath: ChunkListPath): boolean {
   if (chunkPaths == null) {
     return false
   }
-  chunkListChunksMap.delete(chunkListPath)
-
   for (const chunkPath of chunkPaths) {
-    const chunkChunkLists = chunkChunkListsMap.get(chunkPath)!
-    chunkChunkLists.delete(chunkListPath)
-
-    if (chunkChunkLists.size === 0) {
-      chunkChunkListsMap.delete(chunkPath)
+    if (removeChunkFromList(chunkListPath, chunkPath)) {
       disposeChunk(chunkPath)
     }
   }
+  chunkListChunksMap.delete(chunkListPath)
 
   // We must also dispose of the chunk list's chunk itself to ensure it may
   // be reloaded properly in the future.
@@ -470,7 +499,7 @@ function disposeChunk(chunkPath: ChunkPath): boolean {
   if (chunkModules == null) {
     return false
   }
-  chunkModules.delete(chunkPath)
+  chunkModulesMap.delete(chunkPath)
 
   for (const moduleId of chunkModules) {
     const moduleChunks = moduleChunksMap.get(moduleId)!
@@ -561,16 +590,9 @@ function registerChunkList(chunkList: DevChunkList) {
   ])
 
   // Adding chunks to chunk lists and vice versa.
-  const chunkPaths = new Set(chunkList.chunks.map(getChunkPath))
-  chunkListChunksMap.set(chunkListPath, chunkPaths)
-  for (const chunkPath of chunkPaths) {
-    let chunkChunkLists = chunkChunkListsMap.get(chunkPath)
-    if (!chunkChunkLists) {
-      chunkChunkLists = new Set([chunkListPath])
-      chunkChunkListsMap.set(chunkPath, chunkChunkLists)
-    } else {
-      chunkChunkLists.add(chunkListPath)
-    }
+  chunkListChunksMap.set(chunkListPath, new Set())
+  for (const chunk of chunkList.chunks) {
+    addChunkToList(chunkListPath, getChunkPath(chunk))
   }
 
   if (chunkList.source === 'entry') {

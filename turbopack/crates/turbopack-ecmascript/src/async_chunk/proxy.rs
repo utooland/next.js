@@ -296,9 +296,15 @@ impl EcmascriptChunkPlaceable for LazyCompilationProxyModule {
                 .await?
                 .get_id_from_ident(loader_ident)
                 .await?;
+            // The proxy stays cached when its target accepts an HMR update. Resolve
+            // the loader on each import instead of caching the first namespace.
             formatdoc! {
                 r#"
-                    {TURBOPACK_EXPORT_NAMESPACE}({TURBOPACK_ASYNC_LOADER}({loader_id}));
+                    {TURBOPACK_EXPORT_NAMESPACE}({{
+                        then: function(resolve, reject) {{
+                            return {TURBOPACK_ASYNC_LOADER}({loader_id}).then(resolve, reject);
+                        }}
+                    }});
                 "#,
                 loader_id = StringifyModuleId(&loader_id),
             }
