@@ -1,0 +1,22 @@
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/dom/runtime-backend-dom.ts
+  s_876d054abaec02::t_48539f2ccf009b 31,37-38,62-81,110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3372eb5e273e0f9d6cef4668f4e8468dca72e1f7",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_48539f2ccf009b": 41
+  }
+}
