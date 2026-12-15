@@ -30,6 +30,10 @@ pub struct ModuleToChunkGroups(FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset>);
 #[turbo_tasks::value(transparent, cell = "keyed")]
 pub struct AsyncLoaderToChunkGroups(FxHashMap<AsyncLoaderKey<dyn Module>, Bitset>);
 
+/// Async groups referenced directly from an entry. Empty for graphs with few nested imports.
+#[turbo_tasks::value(transparent)]
+pub struct DirectImportGroups(Bitset);
+
 /// Chunk groups reachable in one runtime. Only needed when named imports occur in an isolated
 /// runtime.
 #[turbo_tasks::value(transparent, cell = "keyed")]
@@ -264,6 +268,7 @@ pub fn chunk_group_at(chunk_groups: &[ChunkGroup], index: usize) -> Result<&Chun
 #[turbo_tasks::value]
 pub struct ChunkGroupInfo {
     pub module_chunk_groups: ResolvedVc<ModuleToChunkGroups>,
+    pub direct_import_groups: ResolvedVc<DirectImportGroups>,
     /// For each async module, the chunk groups that contain its async loader.
     pub async_loader_chunk_groups: ResolvedVc<AsyncLoaderToChunkGroups>,
     /// For each async module, the parts of an availability that chunking its async chunk group
@@ -312,6 +317,11 @@ pub struct ChunkingHeuristicsInfo {
 
 #[turbo_tasks::value_impl]
 impl ChunkGroupInfo {
+    #[turbo_tasks::function]
+    pub fn direct_import_groups(&self) -> Vc<DirectImportGroups> {
+        *self.direct_import_groups
+    }
+
     #[turbo_tasks::function]
     pub fn module_chunk_groups(&self) -> Vc<ModuleToChunkGroups> {
         *self.module_chunk_groups
@@ -1084,6 +1094,37 @@ fn groups_in_runtime(
     Ok(reachable)
 }
 
+/// Decide once for the graph so even a direct import with few modules shares its chunks
+/// with larger siblings. On small graphs keep exact sharing with nested imports as well.
+fn direct_import_groups<'a>(
+    keys: impl Iterator<Item = &'a ChunkGroupKey>,
+    children: &FxHashMap<u32, Bitset>,
+) -> Bitset {
+    const NESTED_IMPORT_THRESHOLD: usize = 40;
+    let mut entry_children = Bitset::new();
+    let mut async_groups = Bitset::new();
+    for (index, key) in keys.enumerate() {
+        let index = index as u32;
+        match key {
+            ChunkGroupKey::Entry(_) => {
+                if let Some(groups) = children.get(&index) {
+                    entry_children |= groups;
+                }
+            }
+            ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. } => {
+                async_groups.insert(index);
+            }
+            _ => {}
+        }
+    }
+    let direct = &entry_children & &async_groups;
+    if async_groups.count_ones() - direct.count_ones() <= NESTED_IMPORT_THRESHOLD {
+        Bitset::new()
+    } else {
+        direct
+    }
+}
+
 pub async fn compute_chunk_group_info(
     graph: &ModuleGraph,
     collected_modules: &ReadRef<CollectedModules>,
@@ -1609,6 +1650,10 @@ pub async fn compute_chunk_group_info(
 
         Ok(ChunkGroupInfo {
             module_chunk_groups: ResolvedVc::cell(module_chunk_groups),
+            direct_import_groups: ResolvedVc::cell(direct_import_groups(
+                chunk_groups_map.keys(),
+                &inherits_from,
+            )),
             runtime_chunk_groups: ResolvedVc::cell(runtime_chunk_groups),
             async_loader_chunk_groups: ResolvedVc::cell(async_loader_chunk_groups),
             async_loader_relevant_chunk_groups: ResolvedVc::cell(
@@ -1975,7 +2020,31 @@ fn compute_async_loader_relevant_chunk_groups<'a>(
 mod tests {
     use turbo_bitset::Bitset;
 
-    use super::AsyncLoaderRelevantChunkGroups;
+    use super::{AsyncLoaderRelevantChunkGroups, ChunkGroupKey, direct_import_groups};
+    use crate::chunk::NamedAsyncGroup;
+
+    #[test]
+    fn direct_import_mask_excludes_nested_and_non_async_groups() {
+        let mut keys = vec![
+            ChunkGroupKey::Entry(vec![]),
+            ChunkGroupKey::SharedMultiple(vec![]),
+        ];
+        keys.extend((2..=130).map(|id| ChunkGroupKey::NamedAsync {
+            group: NamedAsyncGroup {
+                name: id.to_string().into(),
+                layer: None,
+            },
+            isolated_root: None,
+        }));
+        let mut children = rustc_hash::FxHashMap::default();
+        children.insert(0, [1, 2, 130].into_iter().collect());
+        children.insert(2, (3..130).collect());
+        let direct = direct_import_groups(keys.iter(), &children);
+        assert_eq!(direct.iter().collect::<Vec<_>>(), [2, 130]);
+
+        children.insert(0, (1..=130).collect());
+        assert!(direct_import_groups(keys.iter(), &children).is_zero());
+    }
 
     /// All subsets of `0..n`, as bitsets.
     fn subsets(n: u32) -> Vec<Bitset> {

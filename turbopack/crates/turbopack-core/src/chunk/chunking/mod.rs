@@ -25,7 +25,7 @@ use crate::{
             style_production::make_style_production_chunks,
         },
     },
-    module_graph::ModuleGraph,
+    module_graph::{ModuleGraph, chunk_group_info::DirectImportGroups},
 };
 
 mod deterministic_grouping;
@@ -295,6 +295,7 @@ pub async fn make_chunks(
     batch_groups: ResolvedVc<ChunkItemBatchGroups>,
     key_prefix: RcStr,
     is_initial_group: bool,
+    direct_import_groups: Option<Vc<DirectImportGroups>>,
 ) -> Result<Vc<Chunks>> {
     let chunking_configs = &*chunking_context.chunking_configs().await?;
     let chunk_items_or_batches = chunk_items_or_batches.await?;
@@ -362,6 +363,7 @@ pub async fn make_chunks(
                         batch_groups.into_iter().collect(),
                         module_graph,
                         chunking_config,
+                        direct_import_groups.filter(|_| chunking_config.group_by_direct_imports),
                         split_context,
                     )
                     .await?;

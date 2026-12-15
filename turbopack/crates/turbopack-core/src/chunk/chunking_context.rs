@@ -278,6 +278,10 @@ pub struct EntryChunkGroupResult {
 #[turbo_tasks::task_input]
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
 pub struct ChunkingConfig {
+    /// Group the direct dynamic imports of entries by their shared modules, ignoring
+    /// differences in usage by nested imports. Nested imports keep their full grouping.
+    pub group_by_direct_imports: bool,
+
     /// Try to avoid creating more than 1 chunk smaller than this size.
     /// It merges multiple small chunks into bigger ones to avoid that.
     pub min_chunk_size: usize,
