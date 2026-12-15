@@ -1,0 +1,27 @@
+turbopack/crates/turbopack-core/src/chunk/chunking_context.rs
+  s_7fd6ebb35163fb::t_669d8ea2509f16 281-282
+turbopack/crates/turbopack-core/src/module_graph/chunk_group_info.rs
+  s_7fd6ebb35163fb::t_669d8ea2509f16 33-34,1105,1110,1117-1120,1122-1135,2060-2070
+  s_7fd6ebb35163fb::t_b57d9acbda10de 1121
+  s_7fd6ebb35163fb::t_2dc692b68f88e4 2071
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "32c2cfd0d8184f921599e1a2bdf37ca65ebf95d8",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_669d8ea2509f16": 14,
+    "t_b57d9acbda10de": 14
+  }
+}
