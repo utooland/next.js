@@ -1,0 +1,51 @@
+turbopack/crates/turbopack-core/src/chunk/chunking/production.rs
+  s_7fd6ebb35163fb::t_e4c43322de3db9 23-26,143-144,159-163,172-175
+  s_7fd6ebb35163fb::t_ea7a4104be5faa 40,78,158,166-171,176-181,208,225,237,240-241
+  s_29527ad7f1a841::t_ce036347a14163 164-165
+turbopack/crates/turbopack-core/src/chunk/chunking_context.rs
+  s_7fd6ebb35163fb::t_89abfb60a57d1b 281-284
+turbopack/crates/turbopack-core/src/module_graph/chunk_group_info.rs
+  s_7fd6ebb35163fb::t_89abfb60a57d1b 33-36,271,320-324
+  s_7fd6ebb35163fb::t_7404c10545060d 1097-1127,1653-1656,2023-2027,2032-2047
+  s_7fd6ebb35163fb::t_e4c43322de3db9 2028-2031
+turbopack/crates/turbopack-core/src/chunk/chunk_group.rs
+  s_7fd6ebb35163fb::t_e4c43322de3db9 73-88
+  s_7fd6ebb35163fb::t_ea7a4104be5faa 244
+turbopack/crates/turbopack-core/src/chunk/chunking/mod.rs
+  s_7fd6ebb35163fb::t_ea7a4104be5faa 28,298,366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a0f38d3585e14f01ad6a2d5ff3f996f3d7a3a27f",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    },
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_097c1e6e89f7f0": 14,
+    "t_6197d3667fef78": 14,
+    "t_739f93283824af": 5,
+    "t_7404c10545060d": 5,
+    "t_89abfb60a57d1b": 5,
+    "t_c41cde90452e4a": 14,
+    "t_dd2c8a029f64ca": 5,
+    "t_e4c43322de3db9": 5,
+    "t_ea7a4104be5faa": 5
+  }
+}
