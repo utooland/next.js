@@ -1,0 +1,22 @@
+turbopack/crates/turbopack-core/src/version.rs
+  s_7fd6ebb35163fb::t_2ec4f99c72a467 250,254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "faa6afa152d1acdbafebe0df2360ec1f98dc2840",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_2ec4f99c72a467": 14
+  }
+}
