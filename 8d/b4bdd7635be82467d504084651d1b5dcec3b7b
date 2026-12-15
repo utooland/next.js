@@ -1,0 +1,22 @@
+turbopack/crates/turbopack-ecmascript/src/async_chunk/module.rs
+  h_68573d66d8a64f 5,10,30-38,312-338,340
+turbopack/crates/turbopack-ecmascript/src/chunk/code_module_ids_and_paths.rs
+  h_68573d66d8a64f 81,91,97-101,104,114
+turbopack/crates/turbopack-ecmascript/src/chunk/factory_group.rs
+  h_68573d66d8a64f 1,6-10,115-118,130-142,156-207,256,279-317
+turbopack/crates/turbopack-ecmascript/src/chunk/item.rs
+  h_68573d66d8a64f 55,290,333,340,342,347,374-379
+turbopack/crates/turbopack-ecmascript/src/module_fragments/side_effects/module.rs
+  h_68573d66d8a64f 203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8db4bdd7635be82467d504084651d1b5dcec3b7b",
+  "prompts": {},
+  "humans": {
+    "h_68573d66d8a64f": {
+      "author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}
