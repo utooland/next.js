@@ -28,14 +28,14 @@ function getAssetSuffixFromScriptSrc() {
 function matchesChunkUrl(
   value: string | null,
   url: string,
-  decodedUrl?: string
+  decodedUrl: string
 ): boolean {
   return (
     value != null &&
     (value === url ||
       value.startsWith(url + '?') ||
-      (decodedUrl != null &&
-        (value === decodedUrl || value.startsWith(decodedUrl + '?'))))
+      value === decodedUrl ||
+      value.startsWith(decodedUrl + '?'))
   )
 }
 
@@ -57,6 +57,26 @@ function findChunkScripts(url: string): HTMLScriptElement[] {
     }
   }
   return result
+}
+
+// A different spelling of the URL is safe to reuse only for unconditional
+// stylesheets. Keep application query parameters distinct, including in HMR.
+function matchesResolvedStylesheet(
+  link: HTMLLinkElement,
+  url: string
+): boolean {
+  const href = link.href
+  if (href !== url) {
+    if (!href.startsWith(url + '?')) return false
+    const params = href.slice(url.length + 1).split('&')
+    if (!params.every((param) => /^(ts|dpl)=[^#]*$/.test(param))) return false
+  }
+  const media = link.getAttribute('media')?.trim().toLowerCase()
+  return (
+    !link.disabled &&
+    link.getAttribute('disabled') == null &&
+    (!media || media === 'all')
+  )
 }
 
 /**
@@ -87,7 +107,7 @@ function findChunkLinks(
       matchesChunkUrl(href, url, decodedUrl) ||
       (stylesheet &&
         resolvedUrl != null &&
-        matchesChunkUrl(link.href, resolvedUrl))
+        matchesResolvedStylesheet(link, resolvedUrl))
     ) {
       result.push(link)
     }
