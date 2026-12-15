@@ -39,16 +39,9 @@ function matchesChunkUrl(
   )
 }
 
-// These lookups only search `<head>`: the runtime inserts its chunk tags there,
-// and chunk tags rendered into the HTML are expected there too. Tags in
-// `<body>` are deliberately ignored, so that the cost of a lookup does not grow
-// with the size of the page content. A chunk whose tag is only in `<body>` is
-// loaded again through a new tag in `<head>`, and unloading a chunk leaves its
-// `<body>` tags in place.
-//
-// They iterate the tag collection and compare attribute values as plain
-// strings. `querySelectorAll` with attribute selectors would need the URL to be
-// CSS-escaped.
+// Dynamic loads and HMR only search <head> to keep the lookup cost independent
+// of page size. Initial CSS can also be present in <body>, so it passes document.
+// Compare attribute values directly to avoid interpolating URLs into selectors.
 
 /**
  * Returns all `<script>` elements in `<head>` whose `src` refers to `url`.
@@ -66,24 +59,55 @@ function findChunkScripts(url: string): HTMLScriptElement[] {
   return result
 }
 
+// A different spelling of the URL is safe to reuse only for unconditional
+// stylesheets. Keep application query parameters distinct, including in HMR.
+function matchesResolvedStylesheet(
+  link: HTMLLinkElement,
+  url: string
+): boolean {
+  const href = link.href
+  if (href !== url) {
+    if (!href.startsWith(url + '?')) return false
+    const params = href.slice(url.length + 1).split('&')
+    if (!params.every((param) => /^(ts|dpl)=[^#]*$/.test(param))) return false
+  }
+  const media = link.getAttribute('media')?.trim().toLowerCase()
+  return (
+    !link.disabled &&
+    link.getAttribute('disabled') == null &&
+    (!media || media === 'all')
+  )
+}
+
 /**
- * Returns all `<link>` elements in `<head>` whose `href` refers to `url`.
- * With `stylesheetsOnly`, only links whose `rel` is exactly `stylesheet`
- * (ASCII case-insensitive) are returned.
+ * Match the original attribute (including decoded and cache-busted forms)
+ * and the URL the browser resolves against the document's base.
  */
 function findChunkLinks(
   url: string,
-  stylesheetsOnly: boolean = false
+  stylesheetsOnly: boolean = false,
+  root: Document | HTMLHeadElement = document.head
 ): HTMLLinkElement[] {
   const decodedUrl = decodeURI(url)
-  const links = document.head.getElementsByTagName('link')
+  const links = root.getElementsByTagName('link')
   const result: HTMLLinkElement[] = []
+  let resolvedUrl: string | undefined
+  try {
+    resolvedUrl = new URL(url, document.baseURI).href
+  } catch {
+    // Relative URLs may have no usable base, for example in about:blank.
+  }
   for (let i = 0; i < links.length; i++) {
     const link = links[i]
+    const stylesheet = link.getAttribute('rel')?.toLowerCase() === 'stylesheet'
+    if (stylesheetsOnly && !stylesheet) continue
+    const href = link.getAttribute('href')
+    if (href == null) continue
     if (
-      (!stylesheetsOnly ||
-        link.getAttribute('rel')?.toLowerCase() === 'stylesheet') &&
-      matchesChunkUrl(link.getAttribute('href'), url, decodedUrl)
+      matchesChunkUrl(href, url, decodedUrl) ||
+      (stylesheet &&
+        resolvedUrl != null &&
+        matchesResolvedStylesheet(link, resolvedUrl))
     ) {
       result.push(link)
     }
@@ -91,12 +115,11 @@ function findChunkLinks(
   return result
 }
 
-/**
- * Returns all `<link rel=stylesheet>` elements in `<head>` whose `href`
- * refers to `url`.
- */
-function findChunkStylesheets(url: string): HTMLLinkElement[] {
-  return findChunkLinks(url, true)
+function findChunkStylesheets(
+  url: string,
+  root?: Document | HTMLHeadElement
+): HTMLLinkElement[] {
+  return findChunkLinks(url, true, root)
 }
 
 type ChunkResolver = {
@@ -270,10 +293,7 @@ const chunkResolvers: Map<ChunkUrl, ChunkResolver> = new Map()
 
       if (isCss(chunkUrl)) {
         if (typeof importScripts !== 'function') {
-          const decodedChunkUrl = decodeURI(chunkUrl)
-          const previousLinks = document.querySelectorAll(
-            `link[rel=stylesheet][href="${chunkUrl}"],link[rel=stylesheet][href^="${chunkUrl}?"],link[rel=stylesheet][href="${decodedChunkUrl}"],link[rel=stylesheet][href^="${decodedChunkUrl}?"]`
-          )
+          const previousLinks = findChunkStylesheets(chunkUrl, document)
 
           if (previousLinks.length === 0) {
             const link = document.createElement('link')
