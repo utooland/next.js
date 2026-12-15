@@ -247,11 +247,11 @@ impl Version for FileHashVersion {
 /// This is a dummy wrapper type to (incorrectly) implement [`OperationValue`] (required by
 /// [`State`]), because the [`Version`] trait is not (yet?) a subtype of [`OperationValue`].
 #[derive(Debug, Eq, PartialEq, NonLocalValue, OperationValue)]
-pub struct VersionRef(
+struct VersionRef(
     // TODO: Remove this exemption if `Version` becomes a subtype of `OperationValue`.
     // It allows `Version`s that don't implement `OperationValue`, which could lead to incorrect
     // results when attempting to strongly resolve Vcs.
-    #[turbo_tasks(unsafe_ignore)] pub TraitRef<Box<dyn Version>>,
+    #[turbo_tasks(unsafe_ignore)] TraitRef<Box<dyn Version>>,
 );
 
 #[turbo_tasks::value(serialization = "skip", evict = "never")]
