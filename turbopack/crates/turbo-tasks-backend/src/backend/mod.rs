@@ -384,17 +384,6 @@ impl TurboTasksBackend {
         ExecuteContext::new(turbo_tasks)
     }
 
-    /// Like [`TurboTasksBackend::execute_context`], but with an explicit current task priority
-    /// instead of the one from the task-local task state. For work that runs on another thread
-    /// than the calling task.
-    fn execute_context_with_priority<'a>(
-        &'a self,
-        turbo_tasks: &'a TurboTasks<TurboTasksBackend>,
-        current_task_priority: TaskPriority,
-    ) -> ExecuteContext<'a> {
-        ExecuteContext::new(turbo_tasks).with_current_task_priority(current_task_priority)
-    }
-
     /// Like [`TurboTasksBackend::execute_context`], but refuses to hand out a context once
     /// shutdown has begun, and blocks shutdown for as long as the returned context is alive.
     ///
@@ -2184,13 +2173,26 @@ impl TurboTasksBackend {
         // which don't have the calling task's state, so its priority (the parent priority of the
         // dirty tasks) is read once here and passed to every chunk.
         let current_task_priority = turbo_tasks.get_current_task_priority();
+        // Capture the caller before dispatch: parallel workers have no task locals.
+        // Draining tasks must still invalidate dependents of persistent State.
+        let in_task = turbo_tasks.is_current_task_context();
         parallel::for_each_chunk(tasks, |chunk| {
+            let ctx = if in_task {
+                self.execute_context(turbo_tasks)
+            } else {
+                // External callbacks (notably the filesystem watcher) can outlive
+                // stop_and_wait. Guard each chunk through its aggregation updates.
+                let Some(ctx) = self.try_execute_context(turbo_tasks) else {
+                    return;
+                };
+                ctx
+            };
             invalidate(
                 chunk.iter().copied(),
                 // Called by `TurboTasksApi::invalidate_many*`, i.e. batched `Invalidator`s.
                 #[cfg(feature = "task_dirty_cause")]
                 TaskDirtyCause::Invalidator,
-                self.execute_context_with_priority(turbo_tasks, current_task_priority),
+                ctx.with_current_task_priority(current_task_priority),
             );
         });
     }
