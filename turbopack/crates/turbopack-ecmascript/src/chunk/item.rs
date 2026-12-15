@@ -52,6 +52,7 @@ pub enum RewriteSourcePath {
 #[turbo_tasks::value(shared, serialization = "skip")]
 #[derive(Default, Clone)]
 pub struct EcmascriptChunkItemContent {
+    pub loader_paths: Option<ResolvedVc<crate::async_chunk::module::LoaderPaths>>,
     pub inner_code: Rope,
     pub source_maps: SourceMaps<StructuredSourceMap>,
     pub additional_ids: SmallVec<[ModuleId; 1]>,
@@ -286,6 +287,7 @@ pub(crate) async fn chunk_item_factory_content(
 
 #[turbo_tasks::value]
 pub struct EcmascriptChunkItemCode {
+    pub loader_paths: Option<ResolvedVc<crate::async_chunk::module::LoaderPaths>>,
     pub code: ResolvedVc<PersistedCode>,
     pub strict: bool,
 }
@@ -328,19 +330,21 @@ async fn module_factory_with_code_generation_issue(
             .await
     }
 
-    let (code, strict) = match get_content(chunk_item, async_module_info).await {
+    let (code, strict, mut loader_paths) = match get_content(chunk_item, async_module_info).await {
         Ok(content) => (
             content
                 .module_factory()
                 .await
                 .map(|factory| factory.cell_persisted()),
             content.options.strict,
+            content.loader_paths,
         ),
-        Err(error) => (Err(error), false),
+        Err(error) => (Err(error), false, None),
     };
     let code = match code {
         Ok(factory) => factory,
         Err(error) => {
+            loader_paths = None;
             let id = chunk_item.asset_ident().to_string().await;
             let id = id.as_ref().map_or("unknown", |id| &**id);
 
@@ -367,7 +371,12 @@ async fn module_factory_with_code_generation_issue(
             code.build().cell_persisted()
         }
     };
-    Ok(EcmascriptChunkItemCode { code, strict }.cell())
+    Ok(EcmascriptChunkItemCode {
+        code,
+        strict,
+        loader_paths,
+    }
+    .cell())
 }
 
 /// Generic chunk item that wraps any EcmascriptChunkPlaceable module.

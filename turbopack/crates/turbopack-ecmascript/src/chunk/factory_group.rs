@@ -1,9 +1,13 @@
-use std::io::Write;
+use std::{fmt::Write as _, io::Write};
 
 use anyhow::Result;
 use turbopack_core::code_builder::CodeBuilder;
 
-use crate::{chunk::CodeModuleIdAndPath, utils::StringifyJs};
+use crate::{
+    chunk::CodeModuleIdAndPath,
+    runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
+    utils::{StringifyJs, StringifyModuleId},
+};
 
 // The chunk scaffolding is written in minified form in every mode, so a chunk whose factories
 // are minified individually needs no further minification pass.
@@ -108,7 +112,10 @@ pub fn write_module_factories(
         "strict chunk items must come first"
     );
     let mut in_strict_group = false;
-    for (i, item) in chunk_items.iter().enumerate() {
+    let mut i = 0;
+    let mut next_run = 0;
+    while i < chunk_items.len() {
+        let item = &chunk_items[i];
         if mode == StrictFactoryMode::Mixed && item.strict != in_strict_group {
             if in_strict_group {
                 *code += MIXED_SUFFIX;
@@ -120,6 +127,19 @@ pub fn write_module_factories(
         } else if i > 0 {
             *code += ",";
         }
+        // Preserve registration order and source maps for ordinary factories.
+        // Complex chunk descriptors split runs and retain their original code.
+        if i >= next_run && item.loader.is_some() && supports_arrow_functions {
+            next_run = i + chunk_items[i..]
+                .iter()
+                .take_while(|item| item.loader.is_some() && !item.strict)
+                .count();
+            if write_shared_loaders(code, &chunk_items[i..next_run])? {
+                i = next_run;
+                continue;
+            }
+        }
+        i += 1;
         write!(code, "{},", StringifyJs(&item.id))?;
         if item.strict && mode != StrictFactoryMode::Flat {
             code.push_code_without_strict_directive(&item.code)?;
@@ -131,6 +151,58 @@ pub fn write_module_factories(
         *code += MIXED_SUFFIX;
     }
     Ok(())
+}
+
+// Keep the table local to a single registration. Hot updates can replace
+// each factory independently without looking up an old table or fetching a manifest.
+fn write_shared_loaders(code: &mut CodeBuilder, items: &[CodeModuleIdAndPath]) -> Result<bool> {
+    if items.len() < 2 {
+        return Ok(false);
+    }
+    let mut table = Vec::new();
+    let mut ids = rustc_hash::FxHashMap::default();
+    let mut factories = String::new();
+    let mut original_size = 0;
+    let mut total_paths = 0;
+    for item in items {
+        let Some(loader) = &item.loader else {
+            return Ok(false);
+        };
+        total_paths += loader.paths.len();
+        let indices: Vec<_> = loader
+            .paths
+            .iter()
+            .map(|path| {
+                *ids.entry(path).or_insert_with(|| {
+                    table.push(path);
+                    table.len() - 1
+                })
+            })
+            .collect();
+        if !factories.is_empty() {
+            factories.push(',');
+        }
+        let id = StringifyJs(&item.id).to_string();
+        original_size += id.len() + item.code.source_code().len();
+        write!(
+            factories,
+            "{id},(__turbopack_context__)=>{{{TURBOPACK_MODULE}.hot.accept();\
+             {TURBOPACK_EXPORT_VALUE}(parentImport=>Promise.all({}.\
+             map(i=>{TURBOPACK_LOAD}(paths[i]))).then(()=>parentImport({})))}}",
+            StringifyJs(&indices),
+            StringifyModuleId(&loader.target)
+        )?;
+    }
+    // Avoid adding a wrapper and an indirection for small or disjoint lists.
+    if total_paths - table.len() < 16 {
+        return Ok(false);
+    }
+    let pooled = format!("...((paths)=>[{factories}])({})", StringifyJs(&table));
+    if pooled.len() >= original_size {
+        return Ok(false);
+    }
+    code.write_all(pooled.as_bytes())?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -181,6 +253,7 @@ mod tests {
         }
         CodeModuleIdAndPath {
             id: ModuleId::Number(id),
+            loader: None,
             code: ReadRef::new_owned(code.build()),
             path: Default::default(),
             strict,
@@ -201,6 +274,45 @@ mod tests {
             code += suffix;
         }
         code.build().source_code().to_str().unwrap().into_owned()
+    }
+
+    #[test]
+    fn only_pool_repeated_paths_within_adjacent_loader_runs() {
+        use crate::async_chunk::module::LoaderPaths;
+
+        let loader = |id, count| {
+            let paths: Vec<_> = (0..count)
+                .map(|n| turbo_rcstr::RcStr::from(format!("shared-dependency-{n}.js")))
+                .collect();
+            let mut code = CodeBuilder::new(false, SourceMapGenerationOptions::NONE);
+            write!(code, "(()=>{{}})/*{}*/", StringifyJs(&paths)).unwrap();
+            CodeModuleIdAndPath {
+                loader: Some(ReadRef::new_owned(LoaderPaths {
+                    target: ModuleId::Number(id + 10),
+                    paths,
+                })),
+                code: ReadRef::new_owned(code.build()),
+                ..item(id, false)
+            }
+        };
+        let mixed = write(&[
+            item(1, true),
+            item(2, true),
+            item(3, true),
+            loader(4, 32),
+            loader(5, 32),
+            item(6, false),
+            loader(7, 32),
+            loader(8, 32),
+        ]);
+        assert_eq!(mixed.matches("shared-dependency-0.js").count(), 2);
+        let (before, after) = mixed.split_once(",6,(()=>{n}),").unwrap();
+        assert!(before.contains("parentImport(14)"));
+        assert!(after.contains("parentImport(18)"));
+        let small = write(&[loader(1, 2), loader(2, 2)]);
+        assert_eq!(small.matches("shared-dependency-0.js").count(), 2);
+        let separate = write(&[loader(1, 32), item(2, false), loader(3, 32)]);
+        assert_eq!(separate.matches("shared-dependency-0.js").count(), 2);
     }
 
     #[test]

@@ -200,6 +200,7 @@ impl EcmascriptChunkPlaceable for SideEffectsModule {
         let code = code.build();
 
         Ok(EcmascriptChunkItemContent {
+            loader_paths: None,
             inner_code: code,
             source_maps: Default::default(),
             rewrite_source_path: RewriteSourcePath::None,

@@ -2,12 +2,12 @@ use anyhow::{Result, bail};
 use indoc::formatdoc;
 use smallvec::smallvec;
 use tracing::Instrument;
-use turbo_rcstr::rcstr;
+use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, TryJoinIterExt, ValueToString, Vc};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunksData,
-        ModuleChunkItemIdExt, NamedAsyncGroup, OptionChunkGroupResult,
+        ModuleChunkItemIdExt, ModuleId, NamedAsyncGroup, OptionChunkGroupResult,
         availability_info::AvailabilityInfo,
     },
     ident::AssetIdent,
@@ -26,6 +26,15 @@ use crate::{
     runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
     utils::{StringifyJs, StringifyModuleId},
 };
+
+/// Only generated, self-accepting development loaders with simple URLs can
+/// share the chunk-local path table. HMR still sends their standalone code.
+#[turbo_tasks::value(shared)]
+#[derive(Debug)]
+pub struct LoaderPaths {
+    pub target: ModuleId,
+    pub paths: Vec<RcStr>,
+}
 
 /// The AsyncLoaderModule is a module that loads another module async, by
 /// putting it into a separate chunk group.
@@ -300,7 +309,35 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             }
         };
 
+        let loader_paths = if let Some(target) = id
+            && hot_module_replacement
+            && supports_arrow_functions
+            && !chunks_data.is_empty()
+            && chunking_context
+                .chunking_configs()
+                .await?
+                .values()
+                .any(|config| config.group_by_direct_imports)
+        {
+            chunks_data
+                .iter()
+                .map(|chunk| match chunk {
+                    EcmascriptChunkData::Simple(path) => Some(RcStr::from(*path)),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|paths| {
+                    LoaderPaths {
+                        target: target.clone(),
+                        paths,
+                    }
+                    .resolved_cell()
+                })
+        } else {
+            None
+        };
         Ok(EcmascriptChunkItemContent {
+            loader_paths,
             inner_code: accept_loader_update(code).into(),
             options,
             ..Default::default()

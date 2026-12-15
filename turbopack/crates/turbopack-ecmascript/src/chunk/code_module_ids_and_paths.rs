@@ -78,7 +78,7 @@ async fn code_module_id_and_path(
     // per-item mode asks for the factory to be minified now. A strict factory keeps its
     // `"use strict"` directive either way; the chunk drops it where it places the factory in a
     // strict context (see `write_module_factories`).
-    let (code, strict) = if let Ok(ChunkItemFactoryContent::Minified { factory, strict }) =
+    let (code, strict, loader) = if let Ok(ChunkItemFactoryContent::Minified { factory, strict }) =
         chunk_item_factory_content(
             item.chunk_item,
             async_info,
@@ -88,15 +88,20 @@ async fn code_module_id_and_path(
         )
         .await
     {
-        (factory.await?, strict)
+        (factory.await?, strict, None)
     } else {
         // Not minified per item, or the content failed to generate. Dropping that error is
         // intentional: `code` reports it as an issue and returns a factory that throws it, so the
         // chunk still builds.
         let factory = item.chunk_item.code(async_info).await?;
-        (factory.code.to_code().await?, factory.strict)
+        let loader = match factory.loader_paths {
+            Some(paths) => Some(paths.await?),
+            None => None,
+        };
+        (factory.code.to_code().await?, factory.strict, loader)
     };
     Ok(CodeModuleIdAndPath {
+        loader,
         id: item.chunk_item.id().await?,
         code,
         path: item.chunk_item.asset_ident().to_string().owned().await?,
@@ -106,6 +111,7 @@ async fn code_module_id_and_path(
 
 #[derive(Clone, PartialEq, Eq, ValueDebugFormat, NonLocalValue)]
 pub struct CodeModuleIdAndPath {
+    pub(crate) loader: Option<ReadRef<crate::async_chunk::module::LoaderPaths>>,
     pub id: ModuleId,
     pub code: ReadRef<Code>,
     pub path: RcStr,
