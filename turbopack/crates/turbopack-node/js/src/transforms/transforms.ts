@@ -9,6 +9,7 @@ import { type StackFrame } from '../compiled/stacktrace-parser'
 export type IpcInfoMessage =
   | {
       type: 'dependencies'
+      cacheable?: boolean
       envVariables?: string[]
       directories?: Array<[string, string]>
       filePaths?: string[]

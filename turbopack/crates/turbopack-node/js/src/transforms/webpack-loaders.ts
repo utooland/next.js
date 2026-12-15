@@ -23,6 +23,7 @@ import { workerData } from 'worker_threads'
 export type IpcInfoMessage =
   | {
       type: 'dependencies'
+      cacheable?: boolean
       envVariables?: string[]
       directories?: Array<[string, string]>
       filePaths?: string[]
@@ -614,6 +615,7 @@ const transform = (
         }
         ipc.sendInfo({
           type: 'dependencies',
+          cacheable: result.cacheable === false ? false : undefined,
           envVariables: getReadEnvVariables(),
           filePaths: [
             ...result.fileDependencies,

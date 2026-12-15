@@ -663,6 +663,7 @@ pub(super) enum InfoMessage {
     // simply omit instead of sending empty arrays.
     #[serde(rename_all = "camelCase")]
     Dependencies {
+        cacheable: Option<bool>,
         #[serde(default)]
         env_variables: Vec<RcStr>,
         #[serde(default)]
@@ -856,6 +857,7 @@ impl EvaluateContext for WebpackLoaderContext {
     ) -> Result<()> {
         match data {
             InfoMessage::Dependencies {
+                cacheable,
                 env_variables,
                 file_paths,
                 directories,
@@ -865,6 +867,12 @@ impl EvaluateContext for WebpackLoaderContext {
                 // We only process these dependencies to help with tracking, so if it is disabled
                 // dont bother.
                 if turbo_tasks::turbo_tasks().is_tracking_dependencies() {
+                    // A loader that calls this.cacheable(false) may depend on inputs or
+                    // perform side effects that cannot be restored from the previous build.
+                    if cacheable == Some(false) {
+                        Completion::session_dependent().await?;
+                    }
+
                     // Track dependencies of the loader task
                     // TODO: Because these are reported _after_ the loader actually read the
                     // dependency there is a race condition where we may miss
