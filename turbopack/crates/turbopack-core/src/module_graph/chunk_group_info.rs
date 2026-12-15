@@ -30,7 +30,8 @@ pub struct ModuleToChunkGroups(FxHashMap<ResolvedVc<Box<dyn Module>>, Bitset>);
 #[turbo_tasks::value(transparent, cell = "keyed")]
 pub struct AsyncLoaderToChunkGroups(FxHashMap<AsyncLoaderKey<dyn Module>, Bitset>);
 
-/// Async groups referenced directly from an entry. Empty for graphs with few nested imports.
+/// Async groups along the entry's bootstrap chain and its first branches.
+/// Empty for graphs with few nested imports.
 #[turbo_tasks::value(transparent)]
 pub struct DirectImportGroups(Bitset);
 
@@ -1101,23 +1102,37 @@ fn direct_import_groups<'a>(
     children: &FxHashMap<u32, Bitset>,
 ) -> Bitset {
     const NESTED_IMPORT_THRESHOLD: usize = 40;
-    let mut entry_children = Bitset::new();
+    let mut pending = Vec::new();
     let mut async_groups = Bitset::new();
     for (index, key) in keys.enumerate() {
         let index = index as u32;
         match key {
-            ChunkGroupKey::Entry(_) => {
-                if let Some(groups) = children.get(&index) {
-                    entry_children |= groups;
-                }
-            }
+            ChunkGroupKey::Entry(_) => pending.push(index),
             ChunkGroupKey::Async(_) | ChunkGroupKey::NamedAsync { .. } => {
                 async_groups.insert(index);
             }
             _ => {}
         }
     }
-    let direct = &entry_children & &async_groups;
+    // Frameworks can import the application through a bootstrap module. Follow each
+    // entry's single-import chain up to the first fan-out so its routes still share
+    // chunks. Keep the bootstrap groups in the mask as they may share modules too.
+    let mut direct = Bitset::new();
+    let mut expanded: Bitset = Bitset::new();
+    while let Some(index) = pending.pop() {
+        if !expanded.insert(index) {
+            continue;
+        }
+        let Some(groups) = children.get(&index) else {
+            continue;
+        };
+        let imports = groups & &async_groups;
+        direct |= &imports;
+        if imports.count_ones() == 1 {
+            pending.extend(imports.iter());
+        }
+    }
+
     if async_groups.count_ones() - direct.count_ones() <= NESTED_IMPORT_THRESHOLD {
         Bitset::new()
     } else {
@@ -2041,6 +2056,18 @@ mod tests {
         children.insert(2, (3..130).collect());
         let direct = direct_import_groups(keys.iter(), &children);
         assert_eq!(direct.iter().collect::<Vec<_>>(), [2, 130]);
+
+        // The entry loads a bootstrap chain before the first two routes.
+        children.insert(0, [1, 2].into_iter().collect());
+        children.insert(2, [3].into_iter().collect());
+        children.insert(3, [4, 5].into_iter().collect());
+        children.insert(4, (6..=130).collect());
+        let direct = direct_import_groups(keys.iter(), &children);
+        assert_eq!(direct.iter().collect::<Vec<_>>(), [2, 3, 4, 5]);
+
+        children.insert(3, [2].into_iter().collect());
+        let direct = direct_import_groups(keys.iter(), &children);
+        assert_eq!(direct.iter().collect::<Vec<_>>(), [2, 3]);
 
         children.insert(0, (1..=130).collect());
         assert!(direct_import_groups(keys.iter(), &children).is_zero());
