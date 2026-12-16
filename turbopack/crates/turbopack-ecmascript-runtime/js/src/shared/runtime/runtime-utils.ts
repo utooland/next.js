@@ -812,12 +812,12 @@ function getChunkPath(chunkData: ChunkData): ChunkPath {
 function installCompressedModuleFactories(
   chunkModules: CompressedModuleFactories,
   offset: number,
-  newModuleId?: (id: ModuleId) => void
+  registerModuleId?: (id: ModuleId) => void
 ) {
   let i = offset
   const strictFactories = chunkModules[i]
   if (Array.isArray(strictFactories)) {
-    installCompressedModuleFactories(strictFactories, 0, newModuleId)
+    installCompressedModuleFactories(strictFactories, 0, registerModuleId)
     i++
   }
   while (i < chunkModules.length) {
@@ -860,8 +860,9 @@ function installCompressedModuleFactories(
           didInstallFactory = true
         }
         moduleFactories.set(id, factoryToInstall)
-        newModuleId?.(id)
       }
+      // HMR tracks all chunks containing an ID, even when they share one factory.
+      registerModuleId?.(id)
     }
     i = end + 1
   }

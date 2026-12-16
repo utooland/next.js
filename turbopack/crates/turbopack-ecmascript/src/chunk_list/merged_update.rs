@@ -91,6 +91,9 @@ pub struct EcmascriptModuleEntry {
     pub url: RcStr,
     #[serde(with = "turbo_tasks_fs::rope::ser_option_as_string")]
     pub map: Option<Rope>,
+    /// The chunk to register this factory with if the browser hasn't loaded it yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<RcStr>,
 }
 
 impl EcmascriptModuleEntry {
@@ -115,6 +118,7 @@ impl EcmascriptModuleEntry {
             code: code.await?.source_code().clone(),
             url: format!("{}?{}", chunk_path, id).into(),
             map,
+            fallback: None,
         })
     }
 }

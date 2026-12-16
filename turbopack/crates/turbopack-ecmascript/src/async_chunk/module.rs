@@ -27,13 +27,14 @@ use crate::{
     utils::{StringifyJs, StringifyModuleId},
 };
 
-/// Only generated, self-accepting development loaders with simple URLs can
-/// share the chunk-local path table. HMR still sends their standalone code.
+/// HMR tracks all loader paths. Only simple URLs can share a chunk-local
+/// table because complex descriptors carry additional runtime metadata.
 #[turbo_tasks::value(shared)]
 #[derive(Debug)]
 pub struct LoaderPaths {
     pub target: ModuleId,
     pub paths: Vec<RcStr>,
+    pub can_share: bool,
 }
 
 /// The AsyncLoaderModule is a module that loads another module async, by
@@ -311,7 +312,6 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
 
         let loader_paths = if let Some(target) = id
             && hot_module_replacement
-            && supports_arrow_functions
             && !chunks_data.is_empty()
             && chunking_context
                 .chunking_configs()
@@ -319,20 +319,25 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
                 .values()
                 .any(|config| config.group_by_direct_imports)
         {
-            chunks_data
+            let mut can_share = supports_arrow_functions;
+            let paths = chunks_data
                 .iter()
                 .map(|chunk| match chunk {
-                    EcmascriptChunkData::Simple(path) => Some(RcStr::from(*path)),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .map(|paths| {
-                    LoaderPaths {
-                        target: target.clone(),
-                        paths,
+                    EcmascriptChunkData::Simple(path) => RcStr::from(*path),
+                    EcmascriptChunkData::WithRuntimeInfo { path, .. } => {
+                        can_share = false;
+                        RcStr::from(*path)
                     }
-                    .resolved_cell()
                 })
+                .collect();
+            Some(
+                LoaderPaths {
+                    target: target.clone(),
+                    paths,
+                    can_share,
+                }
+                .resolved_cell(),
+            )
         } else {
             None
         };

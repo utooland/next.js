@@ -97,7 +97,7 @@ export function connect({
     push: ([chunkPath, callback, expectedVersion]) => {
       subscribeToChunkUpdate(chunkPath, sendMessage, callback, expectedVersion)
     },
-  }
+  } satisfies ChunkUpdateProvider
 
   if (Array.isArray(queued)) {
     for (const [chunkPath, callback, expectedVersion] of queued) {
@@ -313,7 +313,19 @@ function mergeEcmascriptChunkEntries(
   entriesA: Record<ModuleId, EcmascriptModuleEntry> | undefined,
   entriesB: Record<ModuleId, EcmascriptModuleEntry> | undefined
 ): Record<ModuleId, EcmascriptModuleEntry> {
-  return { ...entriesA, ...entriesB }
+  const entries = { ...entriesA }
+  if (entriesB) {
+    for (const id of Object.keys(entriesB) as ModuleId[]) {
+      const entry = entriesB[id]
+      // A later fallback must not turn a pending edit into a no-op.
+      const previous = entries[id]
+      if (entry.fallback != null && previous && previous.fallback == null) {
+        continue
+      }
+      entries[id] = entry
+    }
+  }
+  return entries
 }
 
 function mergeEcmascriptChunksUpdates(

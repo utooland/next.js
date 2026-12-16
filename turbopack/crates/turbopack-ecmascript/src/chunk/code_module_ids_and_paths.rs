@@ -97,7 +97,8 @@ async fn code_module_id_and_path(
         let loader = match factory.loader_paths {
             Some(paths) => Some(paths.await?),
             None => None,
-        };
+        }
+        .filter(|loader| loader.can_share);
         (factory.code.to_code().await?, factory.strict, loader)
     };
     Ok(CodeModuleIdAndPath {

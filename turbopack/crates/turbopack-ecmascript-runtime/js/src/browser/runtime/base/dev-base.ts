@@ -349,6 +349,10 @@ function applyChunkListUpdate(
   }
 }
 
+// The same edit can arrive in separate messages from different chunk lists.
+// Compare the active factory's code, since each chunk can give it a different URL.
+const hotFactorySources = new WeakMap<Function, ModuleFactoryString>()
+
 function applyEcmascriptMergedUpdate(
   chunkListPath: ChunkListPath,
   update: EcmascriptMergedUpdate
@@ -372,6 +376,22 @@ function applyEcmascriptMergedUpdate(
       }
     }
   }
+  for (const id of Object.keys(entries) as ModuleId[]) {
+    const entry = entries[id]
+    const factory = moduleFactories.get(id)
+    if (entry.fallback != null) {
+      // The entry list includes unvisited routes. When an import starts using
+      // one of their chunks, install missing factories without invalidating
+      // any modules already running. Record moves before deleting old owners.
+      addModuleToChunk(id, entry.fallback)
+      modified.delete(id)
+      if (factory) added.delete(id)
+      else added.set(id, entry)
+    } else if (factory && hotFactorySources.get(factory) === entry.code) {
+      added.delete(id)
+      modified.delete(id)
+    }
+  }
   const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted)
 
   // Use shared HMR update implementation
@@ -379,7 +399,11 @@ function applyEcmascriptMergedUpdate(
     added,
     modified,
     disposedModules,
-    evalModuleEntry: _eval, // browser's eval with source maps
+    evalModuleEntry(entry) {
+      const factory = _eval(entry)
+      hotFactorySources.set(factory, entry.code)
+      return factory
+    },
     instantiateModule, // now wraps shared logic
     applyModuleFactoryName,
     autoAcceptRootModules: false,

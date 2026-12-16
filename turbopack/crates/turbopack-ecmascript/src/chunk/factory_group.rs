@@ -290,6 +290,7 @@ mod tests {
                 loader: Some(ReadRef::new_owned(LoaderPaths {
                     target: ModuleId::Number(id + 10),
                     paths,
+                    can_share: true,
                 })),
                 code: ReadRef::new_owned(code.build()),
                 ..item(id, false)
