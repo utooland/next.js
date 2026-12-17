@@ -75,15 +75,15 @@ use turbo_tasks::{FxIndexMap, FxIndexSet, ResolvedVc, TryJoinIterExt, Vc};
 
 use crate::{
     chunk::{
-        ChunkItemBatchWithAsyncModuleInfo, ChunkItemWithAsyncModuleInfo, ChunkType,
-        ChunkableModule, ChunkingContext, chunk_item_batch::attach_async_info_to_chunkable_module,
+        ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingContext,
+        chunk_item_batch::attach_async_info_to_chunkable_module,
     },
     module::{Module, StyleModule, StyleType},
     module_graph::{
         GraphTraversalAction, ModuleGraph,
         module_batch::ModuleOrBatch,
         module_batches::ModuleBatchesGraphEdge,
-        style_groups::{StyleGroups, StyleItemInfo, make_style_groups},
+        style_groups::{StyleGroups, StyleItemInfo, make_style_groups, record_style_batch},
     },
 };
 
@@ -324,41 +324,9 @@ async fn assemble_style_groups(
 ) -> Result<Vc<StyleGroups>> {
     let mut shared_chunk_items: FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo> =
         FxHashMap::default();
-    let mut order_counter: u32 = 0;
-    let mut push =
-        |map: &mut FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
-         chunk_item: ChunkItemWithAsyncModuleInfo,
-         batch: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>| {
-            map.insert(
-                chunk_item,
-                StyleItemInfo {
-                    order: use_global_order.then_some(order_counter),
-                    batch,
-                },
-            );
-            order_counter += 1;
-        };
-
     for (chunk, _cost) in chunks {
-        if chunk.is_empty() {
-            continue;
-        }
-        if chunk.len() == 1 {
-            push(
-                &mut shared_chunk_items,
-                module_data[chunk[0]].chunk_item,
-                None,
-            );
-            continue;
-        }
-
         let chunk_items: Vec<_> = chunk.iter().map(|&id| module_data[id].chunk_item).collect();
-        let batch = ChunkItemBatchWithAsyncModuleInfo::new(chunk_items.clone())
-            .to_resolved()
-            .await?;
-        for chunk_item in chunk_items {
-            push(&mut shared_chunk_items, chunk_item, Some(batch));
-        }
+        record_style_batch(&mut shared_chunk_items, &chunk_items, use_global_order).await?;
     }
 
     // `linearize` operates on a DAG and processes every node, so every module the algorithm saw

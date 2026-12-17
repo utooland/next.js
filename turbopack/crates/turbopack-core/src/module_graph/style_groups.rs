@@ -4,11 +4,12 @@
 //! [`super::style_groups_loose`] and the graph-based one in [`super::style_groups_graph`] —
 //! produce. Living here means neither algorithm has to import from the other.
 
+use anyhow::Result;
 use bincode::{Decode, Encode};
 use rustc_hash::FxHashMap;
 use turbo_tasks::{OperationValue, ResolvedVc, Vc};
 
-use crate::chunk::{ChunkItemBatchWithAsyncModuleInfo, ChunkItemWithAsyncModuleInfo};
+use crate::chunk::{ChunkItem, ChunkItemBatchWithAsyncModuleInfo, ChunkItemWithAsyncModuleInfo};
 
 /// Wrapper around an `f32` that implements [`turbo_tasks::TaskInput`] (and the other derives the
 /// [`StyleGroupsAlgorithm`] enum needs) by going through the IEEE-754 bit pattern. Use
@@ -76,6 +77,38 @@ pub struct StyleItemInfo {
     /// `Some(batch)` when this chunk item shares its emitted chunk with other items. `None` for
     /// items that end up alone in their own chunk under the graph algorithm.
     pub batch: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>,
+}
+
+/// External imports are emitted before all declarations in a stylesheet. Start a new
+/// file at each such boundary, including in loose batches and graph output. Compute
+/// the split once per batch so that every consumer gets the same files.
+pub(super) async fn record_style_batch(
+    map: &mut FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
+    items: &[ChunkItemWithAsyncModuleInfo],
+    use_global_order: bool,
+) -> Result<()> {
+    let mut start = 0;
+    for end in 1..=items.len() {
+        if end < items.len() && !*items[end].chunk_item.has_hoisted_imports().await? {
+            continue;
+        }
+        let part = &items[start..end];
+        let batch = if part.len() > 1 {
+            Some(
+                ChunkItemBatchWithAsyncModuleInfo::new(part.to_vec())
+                    .to_resolved()
+                    .await?,
+            )
+        } else {
+            None
+        };
+        for &item in part {
+            let order = use_global_order.then_some(map.len() as u32);
+            map.insert(item, StyleItemInfo { order, batch });
+        }
+        start = end;
+    }
+    Ok(())
 }
 
 /// A contiguous chain and the potential cost of folding its styles into every page.

@@ -8,8 +8,8 @@ use turbo_tasks::{FxIndexMap, FxIndexSet, ResolvedVc, TryJoinIterExt, Vc};
 
 use crate::{
     chunk::{
-        ChunkItemBatchWithAsyncModuleInfo, ChunkItemWithAsyncModuleInfo, ChunkType,
-        ChunkableModule, ChunkingContext, chunk_item_batch::attach_async_info_to_chunkable_module,
+        ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingContext,
+        chunk_item_batch::attach_async_info_to_chunkable_module,
     },
     module::{Module, StyleModule, StyleType},
     module_graph::{
@@ -18,7 +18,8 @@ use crate::{
         module_batch::ModuleOrBatch,
         module_batches::ModuleBatchesGraphEdge,
         style_groups::{
-            OrderedStyleRun, StyleGroups, StyleGroupsAlgorithm, StyleGroupsConfig, StyleItemInfo,
+            OrderedStyleRun, StyleGroups, StyleGroupsAlgorithm, StyleGroupsConfig,
+            record_style_batch,
         },
     },
 };
@@ -351,15 +352,15 @@ pub async fn compute_style_groups(
     let mut ordered_modules_with_state = FxIndexMap::default();
     for (&module, info) in &module_info_map {
         let info = info.as_ref().unwrap();
-        // Initial styles are already assigned. Leave mixed initial/async styles
-        // standalone on the async side so availability can omit them per caller.
-        let in_entry = ordered_runs.is_some()
+        // Startup uses ordered runs. Mixed styles still need batches for lazy consumers.
+        // The loose checks below enforce adjacency and matching consumers across both.
+        let entry_only = ordered_runs.is_some()
             && info
                 .chunk_group_indices
                 .keys()
-                .any(|&idx| chunk_group_state[idx].is_entry);
-        ordered_modules_with_state.insert(module, in_entry);
-        if in_entry {
+                .all(|&idx| chunk_group_state[idx].is_entry);
+        ordered_modules_with_state.insert(module, entry_only);
+        if entry_only {
             continue;
         }
         // Find the shortest chunk group as it's most efficient to iterate
@@ -534,18 +535,7 @@ pub async fn compute_style_groups(
         }
 
         if new_chunk_items.len() > 1 {
-            let style_group = ChunkItemBatchWithAsyncModuleInfo::new(new_chunk_items.clone())
-                .to_resolved()
-                .await?;
-            for chunk_item in new_chunk_items {
-                shared_chunk_items.insert(
-                    chunk_item,
-                    StyleItemInfo {
-                        order: None,
-                        batch: Some(style_group),
-                    },
-                );
-            }
+            record_style_batch(&mut shared_chunk_items, &new_chunk_items, false).await?;
         }
     }
 
