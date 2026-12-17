@@ -15,7 +15,8 @@
 //! 2. **`make_acyclic`** — co-occurrence almost always produces cycles. Each multi-node SCC is
 //!    ordered with a weighted feedback-arc heuristic, refined with bounded insertion moves, then
 //!    all backward edges are removed in one pass. The heuristic preferentially preserves heavy
-//!    edges that represent strong co-occurrence.
+//!    edges that represent strong co-occurrence. Conflicting modules remain separate at emission so
+//!    each chunk group can load them in its own order.
 //! 3. **`linearize`** — Kahn-style topological sort with a tie-break: when several dependents
 //!    become unblocked at once, the heaviest edge wins (and insertion order breaks ties among equal
 //!    weights). This places strongly co-occurring modules adjacent in the global order.
@@ -74,15 +75,15 @@ use turbo_tasks::{FxIndexMap, FxIndexSet, ResolvedVc, TryJoinIterExt, Vc};
 
 use crate::{
     chunk::{
-        ChunkItemBatchWithAsyncModuleInfo, ChunkItemWithAsyncModuleInfo, ChunkType,
-        ChunkableModule, ChunkingContext, chunk_item_batch::attach_async_info_to_chunkable_module,
+        ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingContext,
+        chunk_item_batch::attach_async_info_to_chunkable_module,
     },
     module::{Module, StyleModule, StyleType},
     module_graph::{
         GraphTraversalAction, ModuleGraph,
         module_batch::ModuleOrBatch,
         module_batches::ModuleBatchesGraphEdge,
-        style_groups::{StyleGroups, StyleItemInfo, make_style_groups},
+        style_groups::{StyleGroups, StyleItemInfo, make_style_groups, record_style_batch},
     },
 };
 
@@ -143,7 +144,8 @@ pub async fn compute_style_groups_graph(
     // 3. Run the synchronous chunking pipeline.
     let (mut graph, module_to_groups) = tracing::trace_span!("create_graph")
         .in_scope(|| algorithm::create_graph(&chunk_groups, modules_in_order.len()));
-    tracing::trace_span!("make_acyclic").in_scope(|| algorithm::make_acyclic(&mut graph));
+    let conflicts =
+        tracing::trace_span!("make_acyclic").in_scope(|| algorithm::make_acyclic(&mut graph));
     let global_order = tracing::trace_span!("linearize")
         .in_scope(|| algorithm::linearize(&graph, &module_to_groups));
     let chunks = tracing::trace_span!("split_into_chunks").in_scope(|| {
@@ -157,6 +159,11 @@ pub async fn compute_style_groups_graph(
             max_chunk_size,
         )
     });
+
+    // Removing feedback edges gives the cost model a linear order, but that order cannot
+    // represent both A → B and B → A. Keep the conflicting modules independently loadable
+    // and split across them so no surrounding batch can straddle a conflicting style.
+    let chunks = split_order_conflicts(chunks, &conflicts);
 
     // Optional debug dump controlled by `TURBOPACK_DEBUG_CSS_CHUNKING`. Failures here are
     // logged and otherwise swallowed so a debug toggle never breaks the build.
@@ -176,7 +183,7 @@ pub async fn compute_style_groups_graph(
 
     // 4. Assemble the result. Each multi-item chunk becomes a `ChunkItemBatch`; singletons get a
     //    `batch = None` entry so the production sort still places them at the right `order`.
-    assemble_style_groups(&chunks, &module_data)
+    assemble_style_groups(&chunks, &module_data, conflicts.is_empty())
         .instrument(tracing::trace_span!("assemble"))
         .await
 }
@@ -286,47 +293,40 @@ async fn write_debug_dump(
     Ok(())
 }
 
+fn split_order_conflicts(
+    chunks: Vec<(Vec<usize>, Option<f32>)>,
+    conflicts: &FxHashSet<usize>,
+) -> Vec<(Vec<usize>, Option<f32>)> {
+    if conflicts.is_empty() {
+        return chunks;
+    }
+    let mut result = Vec::new();
+    for (chunk, cost) in chunks {
+        let mut parts = chunk
+            .chunk_by(|a, b| !conflicts.contains(a) && !conflicts.contains(b))
+            .peekable();
+        while let Some(part) = parts.next() {
+            let cost = if parts.peek().is_some() {
+                Some(f32::INFINITY)
+            } else {
+                cost
+            };
+            result.push((part.to_vec(), cost));
+        }
+    }
+    result
+}
+
 async fn assemble_style_groups(
     chunks: &[(Vec<usize>, Option<f32>)],
     module_data: &[ModuleData],
+    use_global_order: bool,
 ) -> Result<Vc<StyleGroups>> {
     let mut shared_chunk_items: FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo> =
         FxHashMap::default();
-    let mut order_counter: u32 = 0;
-    let mut push =
-        |map: &mut FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
-         chunk_item: ChunkItemWithAsyncModuleInfo,
-         batch: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>| {
-            map.insert(
-                chunk_item,
-                StyleItemInfo {
-                    order: Some(order_counter),
-                    batch,
-                },
-            );
-            order_counter += 1;
-        };
-
     for (chunk, _cost) in chunks {
-        if chunk.is_empty() {
-            continue;
-        }
-        if chunk.len() == 1 {
-            push(
-                &mut shared_chunk_items,
-                module_data[chunk[0]].chunk_item,
-                None,
-            );
-            continue;
-        }
-
         let chunk_items: Vec<_> = chunk.iter().map(|&id| module_data[id].chunk_item).collect();
-        let batch = ChunkItemBatchWithAsyncModuleInfo::new(chunk_items.clone())
-            .to_resolved()
-            .await?;
-        for chunk_item in chunk_items {
-            push(&mut shared_chunk_items, chunk_item, Some(batch));
-        }
+        record_style_batch(&mut shared_chunk_items, &chunk_items, use_global_order).await?;
     }
 
     // `linearize` operates on a DAG and processes every node, so every module the algorithm saw

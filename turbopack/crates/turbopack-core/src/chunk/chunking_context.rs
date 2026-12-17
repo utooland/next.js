@@ -296,6 +296,11 @@ pub struct ChunkingConfig {
     /// [`ChunkingConfig::normalized`]).
     pub max_merge_chunk_size: usize,
 
+    /// Keep a production JavaScript chunk shared if at least this many entry groups use it
+    /// and merging could duplicate a significant amount of code. Only applies to chunks whose
+    /// consumers are all initial entries. Disabled by default.
+    pub shared_entry_min_chunks: Option<usize>,
+
     /// Best-effort upper bound on the estimated size of a chunk. `0` disables the limit. Not used
     /// for style chunk types.
     ///

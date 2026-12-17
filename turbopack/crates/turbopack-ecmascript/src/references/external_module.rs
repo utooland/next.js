@@ -13,6 +13,7 @@ use turbopack_core::{
     asset::{Asset, AssetContent},
     chunk::{AsyncModuleInfo, ChunkableModule, ChunkingContext, TracedMode},
     ident::{AssetIdent, Layer},
+    issue::{IssueExt, IssueSeverity, StyledString, code_gen::CodeGenerationIssue},
     module::{Module, ModuleSideEffects},
     module_graph::ModuleGraph,
     output::{
@@ -107,6 +108,10 @@ fn hashed_package_name(folder: &FileSystemPath) -> String {
 }
 
 impl CachedExternalModule {
+    pub fn uses_external_import(&self) -> bool {
+        self.external_type == CachedExternalType::EcmaScriptViaImport
+    }
+
     /// Rewrites `self.request` to include the hashed package name if `self.target` is set.
     pub fn request(&self) -> Cow<'_, str> {
         if let Some(target) = &self.target {
@@ -153,7 +158,7 @@ impl CachedExternalModule {
     pub fn content(&self, supports_async_await: bool) -> Result<Vc<EcmascriptModuleContent>> {
         let mut code = RopeBuilder::default();
 
-        let needs_async_wrapper = self.external_type == CachedExternalType::EcmaScriptViaImport
+        let needs_async_wrapper = self.uses_external_import()
             || self.external_type == CachedExternalType::Promise
             || self.external_type == CachedExternalType::Script;
 
@@ -520,15 +525,14 @@ impl EcmascriptChunkPlaceable for CachedExternalModule {
     #[turbo_tasks::function]
     fn get_async_module(&self) -> Vc<OptionAsyncModule> {
         Vc::cell(
-            if self.external_type == CachedExternalType::EcmaScriptViaImport
+            if self.uses_external_import()
                 || self.external_type == CachedExternalType::Promise
                 || self.external_type == CachedExternalType::Script
             {
                 Some(
                     AsyncModule {
                         has_top_level_await: true,
-                        import_externals: self.external_type
-                            == CachedExternalType::EcmaScriptViaImport,
+                        import_externals: self.uses_external_import(),
                     }
                     .resolved_cell(),
                 )
@@ -544,12 +548,35 @@ impl EcmascriptChunkPlaceable for CachedExternalModule {
         chunking_context: Vc<Box<dyn ChunkingContext>>,
         _module_graph: Vc<ModuleGraph>,
         async_module_info: Option<Vc<AsyncModuleInfo>>,
-        _estimated: bool,
+        estimated: bool,
     ) -> Result<Vc<EcmascriptChunkItemContent>> {
         let async_module_options = self.get_async_module().module_options(async_module_info);
+        let environment = chunking_context.environment();
+        if !estimated
+            && self.await?.uses_external_import()
+            && let Some(target) = &*environment.browser_without_dynamic_import().await?
+        {
+            CodeGenerationIssue {
+                severity: IssueSeverity::Warning,
+                path: self.ident().await?.path.clone(),
+                title: StyledString::Text(rcstr!("ESM external requires native import()"))
+                    .resolved_cell(),
+                message: StyledString::Text(
+                    format!(
+                        "Loading the external module `{}` requires import(), which {target} \
+                         cannot parse. Bundle the module or provide a compatible global external.",
+                        self.await?.request()
+                    )
+                    .into(),
+                )
+                .resolved_cell(),
+                source: None,
+            }
+            .resolved_cell()
+            .emit();
+        }
 
-        let supports_async_await = *chunking_context
-            .environment()
+        let supports_async_await = *environment
             .runtime_versions()
             .supports_async_await()
             .await?;

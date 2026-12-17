@@ -370,7 +370,7 @@ pub async fn make_chunks(
                         batch_groups.into_iter().collect(),
                         module_graph,
                         chunking_config,
-                        CandidateMode::Production,
+                        CandidateMode::Production { is_initial_group },
                         split_context,
                     )
                     .await?;

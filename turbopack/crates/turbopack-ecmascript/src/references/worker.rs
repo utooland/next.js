@@ -249,10 +249,16 @@ impl ModuleReference for WorkerAssetReference {
                         continue;
                     }
 
-                    let loader =
-                        WorkerLoaderModule::new(*chunkable, self.worker_type, *asset_context)
-                            .to_resolved()
-                            .await?;
+                    // Resolution distinguishes both browser constructors. Once resolved,
+                    // the loader takes the constructor as a runtime argument and has the
+                    // same module ident for both. Reuse it for the same resolved script.
+                    let loader_type = match self.worker_type {
+                        WorkerType::SharedWebWorker => WorkerType::WebWorker,
+                        other => other,
+                    };
+                    let loader = WorkerLoaderModule::new(*chunkable, loader_type, *asset_context)
+                        .to_resolved()
+                        .await?;
 
                     primary.push((
                         request_key.clone(),

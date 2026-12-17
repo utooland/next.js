@@ -455,6 +455,21 @@ fn make_acyclic_breaks_a_two_cycle_by_removing_lowest_weight_edge() {
 }
 
 #[test]
+fn conflicting_shared_styles_can_load_in_both_orders() {
+    let groups = [vec![0, 1, 2, 3, 4], vec![0, 1, 3, 2, 4]];
+    let (mut graph, _) = create_graph(&groups, 5);
+    let conflicts = make_acyclic(&mut graph);
+    let chunks = super::split_order_conflicts(vec![(groups[0].clone(), None)], &conflicts);
+    assert_eq!(
+        chunks
+            .into_iter()
+            .map(|(items, _)| items)
+            .collect::<Vec<_>>(),
+        [vec![0, 1], vec![2], vec![3], vec![4]]
+    );
+}
+
+#[test]
 fn make_acyclic_breaks_a_three_cycle() {
     let mut g = build_graph(3, |g| {
         g.add_edge(n(0), n(1), 5);
@@ -485,7 +500,8 @@ fn make_acyclic_preserves_non_cycle_edges() {
         g.add_edge(n(1), n(2), 100);
         g.add_edge(n(2), n(3), 100);
     });
-    make_acyclic(&mut g);
+    let conflicts = make_acyclic(&mut g);
+    assert_eq!(conflicts, [0, 1].into_iter().collect::<FxHashSet<_>>());
     assert_acyclic(&g);
     let edges = edge_set(&g);
     assert!(edges.contains(&(1, 2)));

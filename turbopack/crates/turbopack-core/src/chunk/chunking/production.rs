@@ -24,7 +24,7 @@ use crate::{
     },
     module_graph::{
         ModuleGraph,
-        chunk_group_info::{DirectImportGroups, ModuleToChunkGroups},
+        chunk_group_info::{ChunkGroup, DirectImportGroups, ModuleToChunkGroups},
     },
 };
 
@@ -40,7 +40,7 @@ const CLUSTER_NAVIGATION_PROBABILITY: f64 = 0.6;
 pub enum CandidateMode {
     /// Production chunking: one candidate per set of chunk groups. Any candidates may be merged
     /// when the cost model sees a benefit.
-    Production,
+    Production { is_initial_group: bool },
     /// Commons chunking for development: the chunk items of each set of chunk groups are split
     /// into multiple candidates by the development heuristics (see
     /// [`crate::chunk::chunking::dev::dev_heuristic_buckets`]). Under request pressure, candidates
@@ -49,6 +49,82 @@ pub enum CandidateMode {
     DevCommons {
         direct_import_groups: Option<Vc<DirectImportGroups>>,
     },
+}
+
+/// Avoid adding a separate file and startup request for less than 1 KiB of potential savings
+/// across the build. Use the same size estimates as the rest of the chunker.
+const MIN_DUPLICATED_ENTRY_BYTES: usize = 1024;
+
+/// Each distinct consumer set needs its own request. Bound the number of extra small
+/// files per entry even if there are hundreds of partially overlapping sets.
+const MAX_SHARED_ENTRY_CHUNKS: usize = 4;
+
+fn select_shared_entry_chunks<'a, 'g>(
+    candidates: impl Iterator<Item = (usize, Option<&'a Bitset>)>,
+    config: &ChunkingConfig,
+    min_chunks: usize,
+    group_at: impl Fn(usize) -> Option<&'g ChunkGroup>,
+) -> Result<Vec<Bitset>> {
+    // Count-only merging has no undersized chunks to protect.
+    if config.min_chunk_size == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut ranked = Vec::new();
+    let mut large_count = 0;
+    let mut small_bytes = 0usize;
+    'candidate: for (size, consumers) in candidates {
+        if size >= config.min_chunk_size
+            || (config.max_merge_chunk_size != 0 && size > config.max_merge_chunk_size)
+        {
+            large_count += 1;
+            continue;
+        }
+        small_bytes = small_bytes.saturating_add(size);
+        let Some(consumers) = consumers else {
+            continue;
+        };
+        // Folding a shared chunk into each consuming entry could emit one copy per entry.
+        let count = consumers.count_ones();
+        let savings = size.saturating_mul(count.saturating_sub(1));
+        if count < min_chunks || savings < MIN_DUPLICATED_ENTRY_BYTES {
+            continue;
+        }
+        // Async and isolated groups have different availability and caching semantics.
+        for index in consumers.iter() {
+            let group = group_at(index as usize)
+                .with_context(|| format!("chunk group index {index} is out of range"))?;
+            if !matches!(group, ChunkGroup::Entry(_)) {
+                continue 'candidate;
+            }
+        }
+        ranked.push((savings, count, consumers));
+    }
+
+    // Reserve room for existing large chunks and the chunker's estimate of the number
+    // of merged small chunks. A configured count target takes precedence over sharing.
+    let mut budget = MAX_SHARED_ENTRY_CHUNKS;
+    if config.max_chunk_count_per_group != 0 {
+        budget = budget.min(
+            config
+                .max_chunk_count_per_group
+                .saturating_sub(large_count)
+                .saturating_sub(small_bytes / config.min_chunk_size)
+                .saturating_sub(1),
+        );
+    }
+    // Pick winners without disturbing the heap order of the remaining candidates.
+    // Equal savings favor wider reuse, then the lexicographically first consumer set.
+    ranked.sort_unstable_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.iter().cmp(b.2.iter()))
+    });
+    Ok(ranked
+        .into_iter()
+        .take(budget)
+        .map(|(_, _, consumers)| consumers.clone())
+        .collect())
 }
 
 pub async fn make_production_chunks(
@@ -208,6 +284,7 @@ pub async fn make_production_chunks(
             min_chunk_size,
             max_chunk_count_per_group,
             max_merge_chunk_size,
+            shared_entry_min_chunks,
             max_chunk_size,
             first_page_load_priority,
             priority_boost_percent,
@@ -218,7 +295,7 @@ pub async fn make_production_chunks(
         // The dev splitter operates on expanded items. Keep generated loaders separate
         // and split each consumer set by origin before applying the cost model.
         let grouped_chunk_items: Vec<_> = match mode {
-            CandidateMode::Production => grouped_chunk_items.into_iter().collect(),
+            CandidateMode::Production { .. } => grouped_chunk_items.into_iter().collect(),
             CandidateMode::DevCommons { .. } => {
                 let mut split = Vec::new();
                 for (key, group) in grouped_chunk_items {
@@ -247,14 +324,16 @@ pub async fn make_production_chunks(
             }
         };
         let cross_set_merge_limit = match mode {
-            CandidateMode::Production => None,
+            CandidateMode::Production { .. } => None,
             CandidateMode::DevCommons { .. } => Some(min_chunk_size),
         };
         // Keep every shared module reusable while the request budget permits it.
         // Folding even a tiny common chunk into each route makes subsequent
         // imports fetch the same code again and changes lazy HMR ownership.
         let skip_merging = match mode {
-            CandidateMode::Production => min_chunk_size == 0 && max_chunk_count_per_group == 0,
+            CandidateMode::Production { .. } => {
+                min_chunk_size == 0 && max_chunk_count_per_group == 0
+            }
             CandidateMode::DevCommons { .. } => {
                 min_chunk_size == 0 || grouped_chunk_items.len() <= max_chunk_count_per_group
             }
@@ -314,6 +393,27 @@ pub async fn make_production_chunks(
                 let mut chunks_to_merge = BinaryHeap::new();
                 let mut chunks_to_merge_size = 0;
                 let mut shared_chunks = Vec::new();
+                let protected_groups = if matches!(
+                    mode,
+                    CandidateMode::Production {
+                        is_initial_group: true
+                    }
+                ) && let Some(min_chunks) = shared_entry_min_chunks
+                {
+                    let groups = module_graph
+                        .chunk_group_info()
+                        .chunk_groups()
+                        .keyed_reader()
+                        .await?;
+                    select_shared_entry_chunks(
+                        heap.iter().map(|c| (c.size, c.chunk_groups.as_deref())),
+                        &chunking_config,
+                        min_chunks,
+                        |index| groups.get(&index),
+                    )?
+                } else {
+                    Vec::new()
+                };
 
                 // Determine chunk to merge
                 loop {
@@ -328,7 +428,7 @@ pub async fn make_production_chunks(
                         let merge_threshold = if min_chunk_size != 0 {
                             min_chunk_size
                         } else {
-                            smallest.size
+                            smallest.size.max(1)
                         };
                         let too_many_chunks = max_chunk_count_per_group != 0
                             && heap.len()
@@ -338,16 +438,18 @@ pub async fn make_production_chunks(
                                 > max_chunk_count_per_group;
                         let too_small_chunk = min_chunk_size != 0 && smallest.size < min_chunk_size;
                         if too_many_chunks || too_small_chunk {
-                            // A cross-set merge can create a copy per consumer. Keep dev buckets
-                            // used by more than this group and one peer out of the pair search
-                            // and the leftover chunk, even when their code is tiny.
-                            if matches!(mode, CandidateMode::DevCommons { .. })
-                                && smallest
-                                    .chunk_groups
-                                    .as_ref()
-                                    .is_some_and(|groups| groups.count_ones() > 2)
+                            let candidate = heap.pop().unwrap();
+                            // Protect these sets from pairwise merging and the final pass
+                            // that combines leftover chunks. Development uses its own policy.
+                            if let Some(consumers) = candidate.chunk_groups.as_deref()
+                                && match mode {
+                                    CandidateMode::Production { .. } => {
+                                        protected_groups.contains(consumers)
+                                    }
+                                    CandidateMode::DevCommons { .. } => consumers.count_ones() > 2,
+                                }
                             {
-                                shared_chunks.push(heap.pop().unwrap());
+                                shared_chunks.push(candidate);
                                 continue;
                             }
                             let ChunkCandidate {
@@ -356,7 +458,7 @@ pub async fn make_production_chunks(
                                 batch_groups,
                                 chunk_groups,
                                 components,
-                            } = heap.pop().unwrap();
+                            } = candidate;
                             chunks_to_merge_size += size;
                             chunks_to_merge.push(MergeCandidate {
                                 size,
@@ -1010,5 +1112,98 @@ fn merge_chunk_groups<'l>(
         Some(Cow::Owned(l & r))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+    use turbo_bitset::Bitset;
+
+    use super::{MIN_DUPLICATED_ENTRY_BYTES, select_shared_entry_chunks};
+    use crate::{chunk::ChunkingConfig, module_graph::chunk_group_info::ChunkGroup};
+
+    #[test]
+    fn shared_entries_require_both_reuse_and_savings() -> Result<()> {
+        let consumers: Bitset = [0, 2, 4].into_iter().collect();
+        let entry = ChunkGroup::Entry(Vec::new());
+        let config = ChunkingConfig {
+            min_chunk_size: usize::MAX,
+            ..Default::default()
+        };
+        let share = |size, min_chunks| {
+            select_shared_entry_chunks(
+                std::iter::once((size, Some(&consumers))),
+                &config,
+                min_chunks,
+                |_| Some(&entry),
+            )
+        };
+        let size = MIN_DUPLICATED_ENTRY_BYTES / 2;
+        assert_eq!(share(size, 3)?.len(), 1);
+        assert!(share(size, 4)?.is_empty());
+        assert!(share(size - 1, 3)?.is_empty());
+        assert_eq!(share(usize::MAX - 1, 3)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_entries_prioritize_savings_and_respect_the_request_budget() -> Result<()> {
+        let entry = ChunkGroup::Entry(Vec::new());
+        let candidates: [(usize, Bitset); 7] = [
+            (700, [0, 1, 2].into_iter().collect()),
+            (800, [0, 1, 4].into_iter().collect()),
+            (800, [0, 1, 3].into_iter().collect()),
+            (900, [0, 1, 5].into_iter().collect()),
+            (600, [0, 1, 2, 3].into_iter().collect()),
+            (600, [0, 1, 2, 3, 4].into_iter().collect()),
+            (2000, [0, 1, 2, 3, 5].into_iter().collect()),
+        ];
+        let select = |min_chunk_size, max_chunk_count_per_group| {
+            select_shared_entry_chunks(
+                candidates.iter().map(|(size, set)| (*size, Some(set))),
+                &ChunkingConfig {
+                    min_chunk_size,
+                    max_chunk_count_per_group,
+                    max_merge_chunk_size: 900,
+                    ..Default::default()
+                },
+                3,
+                |_| Some(&entry),
+            )
+        };
+        // The last group is already over the merge limit. Two ties exercise both
+        // the wider reuse and the consumer index tie-breakers at the cutoff.
+        let winners = [5usize, 4, 3, 2].map(|index| candidates[index].1.clone());
+        assert_eq!(select(10_000, 0)?, winners);
+        // One large chunk and one merged remainder leave a single slot.
+        assert_eq!(select(10_000, 3)?, &winners[..1]);
+        assert!(select(10_000, 2)?.is_empty());
+        assert!(select(0, 3)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_consumers_keep_the_existing_merge_policy() -> Result<()> {
+        let consumers: Bitset = [0, 1, 2].into_iter().collect();
+        let groups = [
+            ChunkGroup::Entry(Vec::new()),
+            ChunkGroup::Entry(Vec::new()),
+            ChunkGroup::SharedMultiple(Vec::new()),
+        ];
+        let select = |available: &[ChunkGroup]| {
+            select_shared_entry_chunks(
+                std::iter::once((2048, Some(&consumers))),
+                &ChunkingConfig {
+                    min_chunk_size: 10_000,
+                    ..Default::default()
+                },
+                2,
+                |i| available.get(i),
+            )
+        };
+        assert!(select(&groups)?.is_empty());
+        assert!(select(&groups[..2]).is_err());
+        Ok(())
     }
 }

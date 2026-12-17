@@ -508,15 +508,18 @@ pub(super) fn refine_feedback_arc_order<N>(
 }
 
 /// Mutate `graph` in place to remove all multi-node cycles in one bulk pass per SCC.
-pub(super) fn make_acyclic<N>(graph: &mut DiGraph<N, u32>) {
+/// Return the nodes whose order cannot be represented by a single global sequence.
+pub(super) fn make_acyclic<N>(graph: &mut DiGraph<N, u32>) -> FxHashSet<usize> {
     let cyclic_sccs: Vec<_> = strongly_connected_components(&*graph)
         .into_iter()
         .filter(|scc| scc.len() > 1)
         .collect();
 
+    let mut conflicts = FxHashSet::default();
     let mut scratch = FeedbackArcScratch::new(graph.node_count());
     let mut position = vec![usize::MAX; graph.node_count()];
     for scc in cyclic_sccs {
+        conflicts.extend(scc.iter().map(|node| node.index()));
         let mut order = feedback_arc_order(&*graph, &scc, &mut scratch);
         refine_feedback_arc_order(&mut order, &*graph, &scc);
         for (index, &node) in order.iter().enumerate() {
@@ -542,6 +545,7 @@ pub(super) fn make_acyclic<N>(graph: &mut DiGraph<N, u32>) {
             graph.remove_edge(edge);
         }
     }
+    conflicts
 }
 
 // ---------------------------------------------------------------------------
