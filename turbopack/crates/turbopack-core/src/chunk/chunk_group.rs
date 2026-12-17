@@ -74,7 +74,7 @@ pub async fn make_chunk_group(
         if let [group @ (ChunkGroup::Async(_) | ChunkGroup::NamedAsync { .. })] =
             chunk_groups.as_slice()
             && chunking_context
-                .chunking_configs()
+                .dev_chunking_configs()
                 .await?
                 .values()
                 .any(|config| config.group_by_direct_imports)

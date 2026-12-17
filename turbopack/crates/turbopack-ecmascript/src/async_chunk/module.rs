@@ -21,7 +21,7 @@ use super::{AsyncChunkGroup, loader_ident};
 use crate::{
     chunk::{
         EcmascriptChunkItemContent, EcmascriptChunkItemOptions, EcmascriptChunkPlaceable,
-        EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
+        EcmascriptChunkType, EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
     },
     runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
     utils::{StringifyJs, StringifyModuleId},
@@ -314,11 +314,11 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             && hot_module_replacement
             && !chunks_data.is_empty()
             && chunking_context
-                .chunking_configs()
+                .dev_chunking_configs()
                 .await?
-                .values()
-                .any(|config| config.group_by_direct_imports)
-        {
+                .contains_key(&ResolvedVc::upcast(
+                    Vc::<EcmascriptChunkType>::default().to_resolved().await?,
+                )) {
             let mut can_share = supports_arrow_functions;
             let paths = chunks_data
                 .iter()
