@@ -26,16 +26,15 @@ use turbopack_ecmascript::{
     chunk::{EcmascriptChunkData, EcmascriptChunkPlaceable},
     emit_options::EcmascriptEmitOptions,
     minify::minify,
-    references::external_module::CachedExternalModule,
     utils::StringifyJs,
     worker_chunk::{WorkerType, module::WorkerLoaderModule},
 };
-use turbopack_ecmascript_runtime::{RuntimeType, browser_runtime_options};
+use turbopack_ecmascript_runtime::{ExternalRuntime, RuntimeType, browser_runtime_options};
 
 use crate::{
     BrowserChunkingContext,
     chunking_context::{CURRENT_CHUNK_METHOD_DOCUMENT_CURRENT_SCRIPT_EXPR, CurrentChunkMethod},
-    ecmascript::chunk::EcmascriptBrowserChunk,
+    ecmascript::{chunk::EcmascriptBrowserChunk, evaluate::runtime::external_runtime},
 };
 
 /// An Ecmascript chunk that registers an entrypoint's chunks and runtime module
@@ -360,17 +359,13 @@ impl EcmascriptBrowserEvaluateChunk {
             } else {
                 true
             };
-            // Development graphs are per entry. Another entry or an HMR update can add an
-            // external after this runtime has initialized, so keep its helpers available.
-            let has_external_modules = if matches!(runtime_type, RuntimeType::Development) {
-                true
+            // Other entries or HMR updates can require helpers after the registry initializes.
+            let external_runtime = if matches!(runtime_type, RuntimeType::Development)
+                || *this.chunking_context.shared_runtime_chunk().await?
+            {
+                ExternalRuntime::WithImport
             } else {
-                this.module_graph
-                    .await?
-                    .iter_reachable_modules()?
-                    .any(|module| {
-                        ResolvedVc::try_downcast_type::<CachedExternalModule>(module).is_some()
-                    })
+                *external_runtime(*this.module_graph).await?
             };
             match runtime_type {
                 RuntimeType::Production | RuntimeType::Development => {
@@ -388,7 +383,7 @@ impl EcmascriptBrowserEvaluateChunk {
                         this.chunking_context.chunk_loading(),
                         browser_runtime_options(
                             include_async_module_runtime,
-                            has_external_modules,
+                            external_runtime,
                             this.chunking_context.entry_root_export().owned().await?,
                             *this.chunking_context.generate_component_chunks().await?,
                             this.chunking_context

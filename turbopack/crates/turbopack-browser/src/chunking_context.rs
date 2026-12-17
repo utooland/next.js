@@ -44,14 +44,14 @@ use turbopack_ecmascript::{
         EcmascriptChunk, EcmascriptChunkContent, EcmascriptChunkPlaceable, EcmascriptChunkType,
     },
     manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
-    references::external_module::CachedExternalModule,
 };
-use turbopack_ecmascript_runtime::RuntimeType;
+use turbopack_ecmascript_runtime::{ExternalRuntime, RuntimeType};
 
 use crate::ecmascript::{
     chunk::EcmascriptBrowserChunk,
     evaluate::{
-        chunk::EcmascriptBrowserEvaluateChunk, runtime::EcmascriptBrowserRuntimeChunk,
+        chunk::EcmascriptBrowserEvaluateChunk,
+        runtime::{EcmascriptBrowserRuntimeChunk, external_runtime},
         single_entry_chunk::EcmascriptBrowserSingleEntryChunk,
     },
     list::asset::{EcmascriptDevChunkList, EcmascriptDevChunkListSource},
@@ -628,23 +628,21 @@ impl BrowserChunkingContext {
         // Only omit the machinery when this graph sees every chunk that shares the runtime. With
         // per-page graphs it doesn't, and this asset is emitted to a fixed path, so a graph
         // without async modules would otherwise strip a helper another page's chunks call.
-        let shared_runtime_chunk = self.await?.shared_runtime_chunk;
+        let context = self.await?;
+        let shared_runtime_chunk = context.shared_runtime_chunk;
         let include_async_module_runtime =
             shared_runtime_chunk || *module_graph.has_async_modules().await?;
-        // A shared runtime must also include external helpers unconditionally: an independent
-        // graph without externals can otherwise overwrite the fixed runtime path used by a graph
-        // that needs them.
-        let has_external_modules = if shared_runtime_chunk {
-            true
-        } else {
-            module_graph.await?.iter_reachable_modules()?.any(|module| {
-                ResolvedVc::try_downcast_type::<CachedExternalModule>(module).is_some()
-            })
-        };
+        // A later HMR update or independent graph can require any helper at the same runtime URL.
+        let external_runtime =
+            if shared_runtime_chunk || matches!(context.runtime_type, RuntimeType::Development) {
+                ExternalRuntime::WithImport
+            } else {
+                *external_runtime(module_graph).await?
+            };
         Ok(EcmascriptBrowserRuntimeChunk::new(
             self,
             include_async_module_runtime,
-            has_external_modules,
+            external_runtime,
         ))
     }
 
@@ -1992,7 +1990,7 @@ mod tests {
         virtual_output::VirtualOutputAsset,
     };
     use turbopack_ecmascript::references::external_module::{
-        CachedExternalTracingMode, CachedExternalType,
+        CachedExternalModule, CachedExternalTracingMode, CachedExternalType,
     };
 
     use super::*;

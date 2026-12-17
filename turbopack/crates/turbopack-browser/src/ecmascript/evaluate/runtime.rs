@@ -8,13 +8,37 @@ use turbopack_core::{
     chunk::ChunkingContext,
     code_builder::{Code, CodeBuilder},
     ident::AssetIdent,
+    module_graph::ModuleGraph,
     output::{OutputAsset, OutputAssetsReference, OutputAssetsWithReferenced},
     source_map::{GenerateSourceMap, SourceMapAsset, SourceMapType},
 };
-use turbopack_ecmascript::{emit_options::EcmascriptEmitOptions, minify::minify};
-use turbopack_ecmascript_runtime::{RuntimeType, browser_runtime_options};
+use turbopack_ecmascript::{
+    emit_options::EcmascriptEmitOptions, minify::minify,
+    references::external_module::CachedExternalModule,
+};
+use turbopack_ecmascript_runtime::{ExternalRuntime, RuntimeType, browser_runtime_options};
 
 use crate::BrowserChunkingContext;
+
+/// A sync external may appear before an ESM external in another entry or a lazy chunk.
+/// Inspect the whole reachable graph once for both inline and shared runtimes.
+#[turbo_tasks::function]
+pub(crate) async fn external_runtime(
+    module_graph: ResolvedVc<ModuleGraph>,
+) -> Result<Vc<ExternalRuntime>> {
+    let mut runtime = ExternalRuntime::None;
+    for external in module_graph
+        .await?
+        .iter_reachable_modules()?
+        .filter_map(ResolvedVc::try_downcast_type::<CachedExternalModule>)
+    {
+        if external.await?.uses_external_import() {
+            return Ok(ExternalRuntime::WithImport.cell());
+        }
+        runtime = ExternalRuntime::Base;
+    }
+    Ok(runtime.cell())
+}
 
 /// An Ecmascript chunk that contains the Turbopack browser runtime code.
 ///
@@ -28,7 +52,7 @@ use crate::BrowserChunkingContext;
 pub struct EcmascriptBrowserRuntimeChunk {
     chunking_context: ResolvedVc<BrowserChunkingContext>,
     include_async_module_runtime: bool,
-    has_external_modules: bool,
+    external_runtime: ExternalRuntime,
 }
 
 #[turbo_tasks::value_impl]
@@ -37,12 +61,12 @@ impl EcmascriptBrowserRuntimeChunk {
     pub fn new(
         chunking_context: ResolvedVc<BrowserChunkingContext>,
         include_async_module_runtime: bool,
-        has_external_modules: bool,
+        external_runtime: ExternalRuntime,
     ) -> Vc<Self> {
         EcmascriptBrowserRuntimeChunk {
             chunking_context,
             include_async_module_runtime,
-            has_external_modules,
+            external_runtime,
         }
         .cell()
     }
@@ -81,7 +105,7 @@ impl EcmascriptBrowserRuntimeChunk {
                     chunking_context.chunk_loading(),
                     browser_runtime_options(
                         this.include_async_module_runtime,
-                        this.has_external_modules,
+                        this.external_runtime,
                         chunking_context.entry_root_export().owned().await?,
                         *chunking_context.generate_component_chunks().await?,
                         chunking_context

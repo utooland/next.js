@@ -32,10 +32,19 @@ mod tests {
     }
 }
 
+/// The external helpers that the browser must be able to parse at startup.
+#[turbo_tasks::value(shared, task_input)]
+#[derive(Clone, Copy, Debug, Hash)]
+pub enum ExternalRuntime {
+    None,
+    Base,
+    WithImport,
+}
+
 #[turbo_tasks::value(cell = "new")]
 pub struct BrowserRuntimeOptions {
     pub include_async_module_runtime: bool,
-    pub has_external_modules: bool,
+    pub external_runtime: ExternalRuntime,
     pub entry_root_export: Option<RcStr>,
     pub support_component_chunks: bool,
     pub bootstrap_metadata_attribute: Option<RcStr>,
@@ -44,14 +53,14 @@ pub struct BrowserRuntimeOptions {
 #[turbo_tasks::function]
 pub fn browser_runtime_options(
     include_async_module_runtime: bool,
-    has_external_modules: bool,
+    external_runtime: ExternalRuntime,
     entry_root_export: Option<RcStr>,
     support_component_chunks: bool,
     bootstrap_metadata_attribute: Option<RcStr>,
 ) -> Vc<BrowserRuntimeOptions> {
     BrowserRuntimeOptions {
         include_async_module_runtime,
-        has_external_modules,
+        external_runtime,
         entry_root_export,
         support_component_chunks,
         bootstrap_metadata_attribute,
@@ -289,7 +298,18 @@ pub async fn get_browser_runtime_code(
         code.push_code(&*embed_static_code(asset_context, runtime_code.into()).await?)?;
     }
 
-    if options.has_external_modules || *environment.supports_commonjs_externals().await? {
+    let external_runtime = if *environment.supports_commonjs_externals().await? {
+        // Non-browser environments may use external helpers without a cached module.
+        ExternalRuntime::WithImport
+    } else {
+        options.external_runtime
+    };
+    if external_runtime == ExternalRuntime::WithImport {
+        code.push_code(
+            &*embed_static_code(asset_context, rcstr!("shared-node/external-import.ts")).await?,
+        )?;
+    }
+    if external_runtime != ExternalRuntime::None {
         code.push_code(
             &*embed_static_code(asset_context, rcstr!("shared-node/base-externals-utils.ts"))
                 .await?,

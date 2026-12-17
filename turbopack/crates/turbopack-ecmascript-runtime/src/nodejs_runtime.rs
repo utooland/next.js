@@ -21,6 +21,8 @@ pub async fn get_nodejs_runtime_code(
 
     let shared_runtime_utils_code =
         embed_static_code(asset_context, rcstr!("shared/runtime/runtime-utils.ts"));
+    let external_import_code =
+        embed_static_code(asset_context, rcstr!("shared-node/external-import.ts"));
     let shared_base_external_utils_code =
         embed_static_code(asset_context, rcstr!("shared-node/base-externals-utils.ts"));
     let shared_node_external_utils_code =
@@ -36,6 +38,7 @@ pub async fn get_nodejs_runtime_code(
             &*embed_static_code(asset_context, rcstr!("shared/runtime/async-module.ts")).await?,
         )?;
     }
+    code.push_code(&*external_import_code.await?)?;
     code.push_code(&*shared_base_external_utils_code.await?)?;
     code.push_code(&*shared_node_external_utils_code.await?)?;
     code.push_code(&*runtime_base_code.await?)?;

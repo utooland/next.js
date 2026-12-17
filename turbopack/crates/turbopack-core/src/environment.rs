@@ -109,6 +109,25 @@ impl Environment {
         })
     }
 
+    /// Return a concrete browser target for diagnostics when native import() is required.
+    #[turbo_tasks::function]
+    pub async fn browser_without_dynamic_import(&self) -> Result<Vc<Option<RcStr>>> {
+        let ExecutionEnvironment::Browser(browser) = self.execution else {
+            return Ok(Vc::cell(None));
+        };
+        let targets = resolve_browserslist(browser).await?;
+        let supported = browserslist::resolve(
+            ["supports es6-module-dynamic-import"],
+            &browserslist::Opts::default(),
+        )?;
+        Ok(Vc::cell(
+            targets
+                .into_iter()
+                .find(|target| target.name() != "node" && !supported.contains(target))
+                .map(|target| target.to_string().into()),
+        ))
+    }
+
     #[turbo_tasks::function]
     pub async fn browserslist_query(&self) -> Result<Vc<RcStr>> {
         Ok(match self.execution {
