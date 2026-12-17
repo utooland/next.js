@@ -42,7 +42,8 @@ use crate::{
         mangle::mangled_export_names,
     },
     runtime_functions::{
-        TURBOPACK_DYNAMIC, TURBOPACK_ESM, TURBOPACK_ESM_REEXPORT, TURBOPACK_IMPORT,
+        TURBOPACK_DYNAMIC, TURBOPACK_ESM, TURBOPACK_ESM_REEXPORT, TURBOPACK_HMR_LOCALS,
+        TURBOPACK_IMPORT,
     },
     side_effect_optimization::reference::EcmascriptModulePartReference,
     utils::module_id_to_lit,
@@ -1228,6 +1229,18 @@ impl EsmExports {
         // module (see `ReferencedAsset::get_ident_inner`), so both sides always agree.
         let mangled_names = mangled_export_names(*module, chunking_context).await?;
 
+        // A facade forwards its own bindings through synthetic references to the locals module.
+        // The locals can accept an update without re-running the facade. Compact registration
+        // captures the original namespace or its descriptors, so use live getters in that case.
+        let is_local = |reference| {
+            ResolvedVc::try_downcast_type::<EcmascriptModulePartReference>(reference).is_some()
+        };
+        let hot_locals = synthetic_references.is_some()
+            && *chunking_context.is_hot_module_replacement_enabled().await?
+            && expanded.exports.values().any(|export| {
+                matches!(export, EsmExport::ImportedBinding(reference, ..) if is_local(*reference))
+            });
+
         // A module whose exports are *only* forwarded from other modules can register them all in
         // one compact call instead of one arrow function per binding. `export_registration_mode`
         // decided during analysis whether that is possible without reordering evaluation. Async
@@ -1238,7 +1251,8 @@ impl EsmExports {
             mode: export_registration_mode,
             is_circuit_breaker: export_usage_info.is_circuit_breaker,
             is_async_module,
-        }) && expanded.dynamic_exports.is_empty()
+        }) && !hot_locals
+            && expanded.dynamic_exports.is_empty()
             && !expanded.exports.is_empty()
         {
             build_compact_reexports(
@@ -1352,6 +1366,7 @@ impl EsmExports {
                         .get_ident(chunking_context, Some(name.clone()), scope_hoisting_context)
                         .await?;
                     if let Some(ident) = ident {
+                        let hot_local = hot_locals && is_local(*esm_ref);
                         let read_expr = match &ident {
                             ReferencedAssetIdent::Module {
                                 ctxt,
@@ -1361,14 +1376,20 @@ impl EsmExports {
                                         asset,
                                         namespace_ident,
                                     },
-                            } if export_usage_info.is_circuit_breaker => {
+                            } if hot_local || export_usage_info.is_circuit_breaker => {
                                 let id = asset.chunk_item_id(chunking_context).await?;
                                 let namespace = Ident::new(
                                     namespace_ident.as_str().into(),
                                     DUMMY_SP,
                                     ctxt.unwrap_or_default(),
                                 );
-                                let namespace = if supports_arrow_functions {
+                                let namespace = if hot_local {
+                                    quote!("$locals($id, $namespace)" as Expr,
+                                        locals: Expr = TURBOPACK_HMR_LOCALS.into(),
+                                        id: Expr = module_id_to_lit(&id),
+                                        namespace = namespace,
+                                    )
+                                } else if supports_arrow_functions {
                                     quote!("$namespace ?? $turbopack_import($id)" as Expr,
                                         namespace = namespace,
                                         turbopack_import: Expr = TURBOPACK_IMPORT.into(),
