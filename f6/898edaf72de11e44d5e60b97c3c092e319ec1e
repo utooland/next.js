@@ -1,0 +1,45 @@
+test/development/app-dir/turbopack-reexport-hmr/lib/self-accepted.js
+  s_7fd6ebb35163fb::t_acd8293604e547 1-9
+turbopack/crates/turbopack-ecmascript/src/references/esm/export.rs
+  s_7fd6ebb35163fb::t_2f46dce9701e9d 1369,1379,1386-1392
+  s_7fd6ebb35163fb::t_b9cbc3ca821eab 45-46,1232-1243,1254-1255
+turbopack/crates/turbopack-ecmascript/src/runtime_functions.rs
+  s_7fd6ebb35163fb::t_b9cbc3ca821eab 73
+test/development/app-dir/turbopack-reexport-hmr/app/page.tsx
+  s_7fd6ebb35163fb::t_81f5380144d504 3,8,13
+  s_7fd6ebb35163fb::t_acd8293604e547 9-12,17-18,23-25
+  s_7fd6ebb35163fb::t_2b128e928fe045 14-16
+test/development/app-dir/turbopack-reexport-hmr/turbopack-reexport-hmr.test.ts
+  s_7fd6ebb35163fb::t_81f5380144d504 25-27,37-40
+  s_7fd6ebb35163fb::t_acd8293604e547 15,19-24,28-36,41-43
+  s_7fd6ebb35163fb::t_06eeda4293b979 44
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_7fd6ebb35163fb::t_9584ff9cc0b0cf 6
+  s_7fd6ebb35163fb::t_b9cbc3ca821eab 49,61-62,75-76,233
+  s_7fd6ebb35163fb::t_2b128e928fe045 68-70,72-74
+  s_7fd6ebb35163fb::t_2f46dce9701e9d 8,63-67,71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f6898edaf72de11e44d5e60b97c3c092e319ec1e",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_2b128e928fe045": 22,
+    "t_2f46dce9701e9d": 22,
+    "t_81f5380144d504": 22,
+    "t_9584ff9cc0b0cf": 22,
+    "t_acd8293604e547": 22,
+    "t_b9cbc3ca821eab": 22
+  }
+}

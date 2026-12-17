@@ -1,0 +1,27 @@
+test/unit/turbopack-shared-chunk-hmr.test.ts
+  s_7fd6ebb35163fb::t_dd2c8a029f64ca 44-45
+  s_7fd6ebb35163fb::t_739f93283824af 1-43,46-117
+  s_7fd6ebb35163fb::t_9705a2c9d6445f 118
+turbopack/crates/turbopack-core/src/version.rs
+  s_7fd6ebb35163fb::t_c41cde90452e4a 250,254
+turbopack/crates/turbopack-ecmascript/src/async_chunk/proxy.rs
+  s_7fd6ebb35163fb::t_6197d3667fef78 299-300,303-307
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_7fd6ebb35163fb::t_097c1e6e89f7f0 293,296,303-306,311,352-355,363-374,392,427-429,447-462,472,476,502,593-595
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e708cc28a0a16041f257b40fb5dab604a262c5d7",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}
