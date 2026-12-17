@@ -43,7 +43,9 @@ pub enum StyleGroupsAlgorithm {
         /// See `experimental.cssChunking.weightDistribution` in Next.js.
         weight_distribution: F32TaskInput,
     },
-    /// Use a named common group for initial styles and loose grouping for async styles.
+    /// Only combine consecutive styles that are always loaded together in the same order.
+    Strict,
+    /// Share ordered runs across initial entries and use loose grouping for async styles.
     EntryCommon { min_chunks: usize },
 }
 
@@ -68,16 +70,20 @@ pub struct StyleGroupsConfig {
 #[turbo_tasks::task_input]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
 pub struct StyleItemInfo {
-    /// Stable sort key applied by the production-chunking pass when ordering chunks within a chunk
-    /// group. The loose algorithm produces all `None` orders and relies on input order; the graph
-    /// algorithm produces all `Some(_)` orders (including for singletons). Mixing `Some` and
-    /// `None` within a single [`StyleGroups`] result is not produced in practice — the
-    /// production-chunking sort treats `None` as a sort key that is less than any `Some(_)`, but
-    /// this branch is only exercised in the all-`None` (loose) case.
+    /// The graph algorithm uses a global sort key only for acyclic styles. Other
+    /// cases keep the original chunk group order by leaving every key unset.
     pub order: Option<u32>,
     /// `Some(batch)` when this chunk item shares its emitted chunk with other items. `None` for
     /// items that end up alone in their own chunk under the graph algorithm.
     pub batch: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>,
+}
+
+/// A contiguous chain and the potential cost of folding its styles into every page.
+#[turbo_tasks::task_input]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+pub struct OrderedStyleRun {
+    pub index: usize,
+    pub savings: usize,
 }
 
 /// Styling must not be duplicated in the application. The simplest way to achieve this is to put
@@ -86,17 +92,15 @@ pub struct StyleItemInfo {
 /// single shared chunk. `StyleGroups` specifies how chunk items are grouped together.
 #[turbo_tasks::value(shared)]
 pub struct StyleGroups {
-    /// Initial styles shared by all entries that reference at least one member.
-    pub initial_common: Option<ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>>,
-    /// Identical leading styles after removing the initial common batch from
-    /// its consumers. These items retain their independent async availability.
-    pub common_remainder_prefix: Vec<ChunkItemWithAsyncModuleInfo>,
+    /// Runs of styles that may be emitted together in input order. In entry-common mode
+    /// these apply only to initial groups. Items below the sharing threshold are omitted
+    /// and adjacent omitted items form entry-local runs.
+    pub ordered_runs: Option<FxHashMap<ChunkItemWithAsyncModuleInfo, OrderedStyleRun>>,
     /// Per-item info keyed by chunk item.
     ///
     /// The loose algorithm only inserts items it actively grouped into shared chunks (everything
     /// else is implicitly emitted as a singleton chunk preserving input order). The graph
-    /// algorithm inserts every input item — including singletons — so its result fully determines
-    /// the final per-chunk-group ordering through `StyleItemInfo::order`.
+    /// algorithm inserts every input item, including singletons.
     pub shared_chunk_items: FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
 }
 
@@ -106,8 +110,7 @@ pub(super) fn make_style_groups(
     shared_chunk_items: FxHashMap<ChunkItemWithAsyncModuleInfo, StyleItemInfo>,
 ) -> Vc<StyleGroups> {
     StyleGroups {
-        initial_common: None,
-        common_remainder_prefix: Vec::new(),
+        ordered_runs: None,
         shared_chunk_items,
     }
     .cell()
