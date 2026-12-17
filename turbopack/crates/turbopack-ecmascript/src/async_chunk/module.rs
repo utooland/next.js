@@ -2,12 +2,12 @@ use anyhow::{Result, bail};
 use indoc::formatdoc;
 use smallvec::smallvec;
 use tracing::Instrument;
-use turbo_rcstr::rcstr;
+use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, TryJoinIterExt, ValueToString, Vc};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunksData,
-        ModuleChunkItemIdExt, NamedAsyncGroup, OptionChunkGroupResult,
+        ModuleChunkItemIdExt, ModuleId, NamedAsyncGroup, OptionChunkGroupResult,
         availability_info::AvailabilityInfo,
     },
     ident::AssetIdent,
@@ -21,11 +21,21 @@ use super::{AsyncChunkGroup, loader_ident};
 use crate::{
     chunk::{
         EcmascriptChunkItemContent, EcmascriptChunkItemOptions, EcmascriptChunkPlaceable,
-        EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
+        EcmascriptChunkType, EcmascriptExports, data::EcmascriptChunkData, ecmascript_chunk_item,
     },
     runtime_functions::{TURBOPACK_EXPORT_VALUE, TURBOPACK_LOAD, TURBOPACK_MODULE},
     utils::{StringifyJs, StringifyModuleId},
 };
+
+/// HMR tracks all loader paths. Only simple URLs can share a chunk-local
+/// table because complex descriptors carry additional runtime metadata.
+#[turbo_tasks::value(shared)]
+#[derive(Debug)]
+pub struct LoaderPaths {
+    pub target: ModuleId,
+    pub paths: Vec<RcStr>,
+    pub can_share: bool,
+}
 
 /// The AsyncLoaderModule is a module that loads another module async, by
 /// putting it into a separate chunk group.
@@ -300,7 +310,39 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             }
         };
 
+        let loader_paths = if let Some(target) = id
+            && hot_module_replacement
+            && !chunks_data.is_empty()
+            && chunking_context
+                .dev_chunking_configs()
+                .await?
+                .contains_key(&ResolvedVc::upcast(
+                    Vc::<EcmascriptChunkType>::default().to_resolved().await?,
+                )) {
+            let mut can_share = supports_arrow_functions;
+            let paths = chunks_data
+                .iter()
+                .map(|chunk| match chunk {
+                    EcmascriptChunkData::Simple(path) => RcStr::from(*path),
+                    EcmascriptChunkData::WithRuntimeInfo { path, .. } => {
+                        can_share = false;
+                        RcStr::from(*path)
+                    }
+                })
+                .collect();
+            Some(
+                LoaderPaths {
+                    target: target.clone(),
+                    paths,
+                    can_share,
+                }
+                .resolved_cell(),
+            )
+        } else {
+            None
+        };
         Ok(EcmascriptChunkItemContent {
+            loader_paths,
             inner_code: accept_loader_update(code).into(),
             options,
             ..Default::default()

@@ -6,6 +6,7 @@ use turbo_tasks_hash::{Xxh3Hash64Hasher, encode_base64};
 use turbopack_core::{chunk::ModuleId, version::Version};
 
 use crate::{
+    async_chunk::module::LoaderPaths,
     chunk::{EcmascriptChunkContent, EcmascriptChunkContentEntries},
     emit_options::EcmascriptEmitOptions,
 };
@@ -22,6 +23,8 @@ pub struct EcmascriptChunkVersion {
     pub chunk_path: RcStr,
     pub emit_options: ReadRef<EcmascriptEmitOptions>,
     pub entries_hashes: FxIndexMap<ModuleId, u128>,
+    /// Keep a snapshot of the paths each async loader could request at this version.
+    pub(crate) loaders: FxIndexMap<ModuleId, ReadRef<LoaderPaths>>,
 }
 
 #[turbo_tasks::value_impl]
@@ -36,10 +39,16 @@ impl EcmascriptChunkVersion {
         let Some(chunk_path) = output_root.get_path_to(&chunk_path) else {
             turbobail!("chunk path {chunk_path} is not in output root {output_root}");
         };
+        let mut loaders = FxIndexMap::default();
         let entries_hashes = EcmascriptChunkContentEntries::new(content)
             .await?
             .iter()
-            .map(async |(id, entry)| Ok((id.clone(), *entry.hash.await?)))
+            .map(|(id, entry)| {
+                if let Some(loader) = &entry.loader {
+                    loaders.insert(id.clone(), loader.clone());
+                }
+                async move { Ok((id.clone(), *entry.hash.await?)) }
+            })
             .try_join()
             .await?
             .into_iter()
@@ -49,6 +58,7 @@ impl EcmascriptChunkVersion {
             chunk_path: chunk_path.into(),
             emit_options: emit_options.await?,
             entries_hashes,
+            loaders,
         }
         .cell())
     }

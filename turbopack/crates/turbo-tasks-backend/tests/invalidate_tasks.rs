@@ -5,12 +5,12 @@ mod util;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use turbo_tasks::{TRANSIENT_TASK_BIT, TaskId, Vc, backend::Backend};
+use turbo_tasks::{ResolvedVc, State, TRANSIENT_TASK_BIT, TaskId, Vc, backend::Backend};
 use turbo_tasks_backend::TestSnapshotOutcome;
 
 use crate::util::create_tt;
 
-static EXECUTIONS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static EXECUTIONS: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 
 #[turbo_tasks::function(operation, root)]
 fn leaf(index: u32) -> Vc<u32> {
@@ -61,5 +61,75 @@ async fn invalidate_tasks_mixed_batch() {
     })
     .await;
     tt.stop_and_wait().await;
+    result.unwrap();
+}
+
+/// Reproduce the gap between the shutdown barrier and storage teardown
+/// without depending on the timing of an OS filesystem notification.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ignore_late_watcher_batch() {
+    let (tt, _dir) = create_tt("ignore_late_watcher_batch");
+    let worker = tt.clone();
+    let result = turbo_tasks::run_once(tt.clone(), async move {
+        let task = leaf(2);
+        assert_eq!(*task.read_strongly_consistent().await?, 1);
+        let backend = worker.backend();
+        backend.stopping(&worker);
+        let id = task.task_id();
+        let (done, wait) = tokio::sync::oneshot::channel();
+        turbo_tasks::spawn_thread(move || {
+            worker.backend().invalidate_tasks(&[id], &worker);
+            done.send(()).unwrap();
+        });
+        wait.await?;
+        assert_eq!(*task.read_strongly_consistent().await?, 1);
+        anyhow::Ok(())
+    })
+    .await;
+    tt.stop_and_wait().await;
+    result.unwrap();
+}
+
+#[turbo_tasks::value(transparent)]
+struct Step(State<u32>);
+
+#[turbo_tasks::function(operation, root)]
+fn create_step() -> Vc<Step> {
+    Step(State::new(1)).cell()
+}
+
+#[turbo_tasks::function(operation, root)]
+async fn read_step(step: ResolvedVc<Step>) -> anyhow::Result<Vc<u32>> {
+    Ok(Vc::cell(*step.await?.get()))
+}
+
+/// A task being drained can still change persistent state. Its dependent
+/// must not remain clean with the old value in the shutdown snapshot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drain_state_invalidations_before_snapshot() {
+    let (tt, dir) = create_tt("drain_state_invalidations_before_snapshot");
+    let worker = tt.clone();
+    let result = turbo_tasks::run_once(tt.clone(), async move {
+        let step = create_step().resolve().strongly_consistent().await?;
+        let read = read_step(step);
+        assert_eq!(*read.read_strongly_consistent().await?, 1);
+        worker.backend().stopping(&worker);
+        step.await?.set(2);
+        anyhow::Ok(())
+    })
+    .await;
+    tt.stop_and_wait().await;
+    result.unwrap();
+    drop(tt);
+
+    let reopened = util::reopen_tt_with_gc(&dir);
+    let result = turbo_tasks::run_once(reopened.clone(), async move {
+        let step = create_step().resolve().strongly_consistent().await?;
+        assert_eq!(*step.await?.get(), 2);
+        assert_eq!(*read_step(step).read_strongly_consistent().await?, 2);
+        anyhow::Ok(())
+    })
+    .await;
+    reopened.stop_and_wait().await;
     result.unwrap();
 }

@@ -247,9 +247,11 @@ pub async fn update_ecmascript_merged_chunk(
 
     let mut merged_entries = FxIndexMap::default();
     let mut chunks = FxIndexMap::default();
+    let mut fallback_paths = FxIndexSet::default();
 
     for (content, entries, to_version) in &to_contents {
         let chunk_path = to_version.chunk_path.as_str();
+        let first_entry = merged_entries.len();
 
         let chunk_update = match from_versions_by_chunk_path.swap_remove(chunk_path) {
             Some(from_version) => {
@@ -268,7 +270,50 @@ pub async fn update_ecmascript_merged_chunk(
             }
         };
 
+        // A single list can cover routes the browser has never visited. A changed
+        // loader can now reach a chunk already in the list, even if the chunk
+        // itself hasn't changed. Only inspect loaders shipped in this update.
+        if !to_version.loaders.is_empty() {
+            for (id, _) in &merged_entries[first_entry..] {
+                let Some(loader) = to_version.loaders.get(id) else {
+                    continue;
+                };
+                // New imports fetch their own chunks on first use.
+                let Some(previous) = from_versions.iter().find_map(|v| v.loaders.get(id)) else {
+                    continue;
+                };
+                for path in &loader.paths {
+                    if !previous.paths.contains(path) {
+                        fallback_paths.insert(path.as_str());
+                    }
+                }
+            }
+        }
+
         chunks.insert(to_version.chunk_path.clone(), chunk_update);
+    }
+
+    // The browser may need these unchanged factories to re-execute a parent
+    // synchronously. A normal entry always takes precedence over a fallback.
+    if !fallback_paths.is_empty() {
+        for (_, entries, version) in &to_contents {
+            if !fallback_paths.contains(version.chunk_path.as_str()) {
+                continue;
+            }
+            for (id, hash) in &version.entries_hashes {
+                if merged_entries.contains_key(id) || module_hash(from_versions, id) != Some(*hash)
+                {
+                    continue;
+                }
+                if let Some(entry) = entries.get(id) {
+                    let mut fallback =
+                        EcmascriptModuleEntry::from_code(id, *entry.code, &version.chunk_path)
+                            .await?;
+                    fallback.fallback = Some(version.chunk_path.clone());
+                    merged_entries.insert(id.clone(), fallback);
+                }
+            }
+        }
     }
 
     for chunk_version in from_versions_by_chunk_path.into_values() {

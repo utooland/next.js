@@ -89,6 +89,8 @@ type EcmascriptModuleEntry = {
   code: ModuleFactoryString
   url: string
   map?: string
+  /** Unchanged factory in a chunk the browser may not have requested yet. */
+  fallback?: ChunkPath
 }
 
 type ResourceIdentifier = {

@@ -278,6 +278,10 @@ pub struct EntryChunkGroupResult {
 #[turbo_tasks::task_input]
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
 pub struct ChunkingConfig {
+    /// Group dynamic imports through the first branch of each entry's bootstrap chain
+    /// by their shared modules. Deeper imports keep their full grouping.
+    pub group_by_direct_imports: bool,
+
     /// Try to avoid creating more than 1 chunk smaller than this size.
     /// It merges multiple small chunks into bigger ones to avoid that.
     pub min_chunk_size: usize,
@@ -519,6 +523,19 @@ pub trait ChunkingContext {
 
     #[turbo_tasks::function]
     fn chunking_configs(self: Vc<Self>) -> Vc<ChunkingConfigs> {
+        Vc::cell(Default::default())
+    }
+
+    /// Chunking configs for chunk types that use development chunking (no entry in
+    /// [`ChunkingContext::chunking_configs`]). For a non-style chunk type listed here, the chunk
+    /// items of a chunk group are first grouped by the set of chunk groups that contain them
+    /// ("commons"), then split by the development heuristics, and finally merged with the
+    /// production merging algorithm when the candidate count exceeds the configured target.
+    /// Candidates with different consumers can only merge when each has at most two consumers
+    /// and is smaller than `min_chunk_size`. Without an entry, development chunking only uses
+    /// the heuristics.
+    #[turbo_tasks::function]
+    fn dev_chunking_configs(self: Vc<Self>) -> Vc<ChunkingConfigs> {
         Vc::cell(Default::default())
     }
 

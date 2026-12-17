@@ -1,14 +1,19 @@
 use anyhow::Result;
 use either::Either;
-use turbo_tasks::{FixintU128, OrderedAutoMap, ResolvedVc, TryFlatJoinIterExt, TryJoinIterExt, Vc};
+use turbo_tasks::{
+    FixintU128, OrderedAutoMap, ReadRef, ResolvedVc, TryFlatJoinIterExt, TryJoinIterExt, Vc,
+};
 use turbopack_core::{
     chunk::{AsyncModuleInfo, ChunkItemExt, ModuleId},
     code_builder::Code,
 };
 
-use crate::chunk::{
-    EcmascriptChunkContent, EcmascriptChunkItem, EcmascriptChunkItemExt,
-    EcmascriptChunkItemOrBatchWithAsyncInfo, EcmascriptChunkItemWithAsyncInfo,
+use crate::{
+    async_chunk::module::LoaderPaths,
+    chunk::{
+        EcmascriptChunkContent, EcmascriptChunkItem, EcmascriptChunkItemExt,
+        EcmascriptChunkItemOrBatchWithAsyncInfo, EcmascriptChunkItemWithAsyncInfo,
+    },
 };
 
 /// A chunk item's content entry.
@@ -22,6 +27,7 @@ use crate::chunk::{
 pub struct EcmascriptChunkContentEntry {
     pub code: ResolvedVc<Code>,
     pub hash: ResolvedVc<FixintU128>,
+    pub(crate) loader: Option<ReadRef<LoaderPaths>>,
 }
 
 impl EcmascriptChunkContentEntry {
@@ -34,6 +40,10 @@ impl EcmascriptChunkContentEntry {
         Ok(EcmascriptChunkContentEntry {
             code,
             hash: code.source_code_hash().to_resolved().await?,
+            loader: match factory.loader_paths {
+                Some(paths) => Some(paths.await?),
+                None => None,
+            },
         })
     }
 }

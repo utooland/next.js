@@ -70,6 +70,22 @@ pub async fn make_chunk_group(
     }
 
     let is_initial_group = matches!(chunk_groups.as_slice(), [ChunkGroup::Entry(_)]);
+    let direct_import_groups =
+        if let [group @ (ChunkGroup::Async(_) | ChunkGroup::NamedAsync { .. })] =
+            chunk_groups.as_slice()
+            && chunking_context
+                .dev_chunking_configs()
+                .await?
+                .values()
+                .any(|config| config.group_by_direct_imports)
+        {
+            let info = module_graph.chunk_group_info();
+            let index = info.get_index_of(group.key()).await? as u32;
+            let direct = info.direct_import_groups();
+            direct.await?.contains(index).then_some(direct)
+        } else {
+            None
+        };
     let ChunkGroupContent {
         inner,
         availability_info: new_availability_info,
@@ -225,6 +241,7 @@ pub async fn make_chunk_group(
         Vc::cell(chunk_item_batch_groups),
         rcstr!(""),
         is_initial_group,
+        direct_import_groups,
     )
     .to_resolved()
     .await?;

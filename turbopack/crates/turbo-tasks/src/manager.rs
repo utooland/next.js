@@ -1829,6 +1829,15 @@ impl<B: Backend + 'static> TurboTasks<B> {
             .unwrap_or(TaskPriority::initial())
     }
 
+    /// Only tasks of this instance are drained by its shutdown. A watcher
+    /// thread can inherit TURBO_TASKS without inheriting CURRENT_TASK_STATE.
+    pub fn is_current_task_context(&self) -> bool {
+        CURRENT_TASK_STATE.try_with(|_| ()).is_ok()
+            && TURBO_TASKS
+                .try_with(|tt| std::ptr::addr_eq(Arc::as_ptr(tt), self))
+                .unwrap_or(false)
+    }
+
     pub fn is_idle(&self) -> bool {
         self.currently_scheduled_foreground_jobs
             .load(Ordering::Acquire)
