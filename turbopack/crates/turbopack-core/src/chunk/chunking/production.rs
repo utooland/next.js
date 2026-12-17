@@ -94,7 +94,7 @@ pub async fn make_production_chunks(
         #[derive(Default)]
         struct GroupedChunkItems<'l> {
             chunk_items: Vec<&'l ChunkItemOrBatchWithInfo>,
-            batch_groups: SmallVec<[ResolvedVc<ChunkItemBatchGroup>; 1]>,
+            batch_group: Option<ResolvedVc<ChunkItemBatchGroup>>,
         }
 
         let mut grouped_chunk_items = FxIndexMap::<_, GroupedChunkItems<'_>>::default();
@@ -175,15 +175,11 @@ pub async fn make_production_chunks(
         {
             let data = &batch_group_read_ref.chunk_groups;
             let key = BuildHasherDefault::<FxHasher>::default().prehash(Some(Cow::Borrowed(data)));
-            grouped_chunk_items
-                .entry(key)
-                .or_default()
-                .batch_groups
-                .push(batch_group);
+            grouped_chunk_items.entry(key).or_default().batch_group = Some(batch_group);
         }
 
-        // Project once per distinct set, not once per module. Only the grouping key changes:
-        // availability and the original batch groups still describe the complete graph.
+        // Dev batches have already been expanded. Project each distinct consumer set once
+        // while keeping the full graph for availability.
         if let CandidateMode::DevCommons {
             direct_import_groups: Some(direct),
         } = mode
@@ -196,9 +192,11 @@ pub async fn make_production_chunks(
                     .1
                     .map(|groups| Cow::Owned(groups.as_ref() & &*direct));
                 let key = BuildHasherDefault::<FxHasher>::default().prehash(groups);
-                let entry = projected.entry(key).or_default();
-                entry.chunk_items.extend(group.chunk_items);
-                entry.batch_groups.extend(group.batch_groups);
+                projected
+                    .entry(key)
+                    .or_default()
+                    .chunk_items
+                    .extend(group.chunk_items);
             }
             grouped_chunk_items = projected;
         }
@@ -227,7 +225,7 @@ pub async fn make_production_chunks(
                     if key.is_none() {
                         make_chunk(
                             group.chunk_items,
-                            group.batch_groups.into_vec(),
+                            Vec::new(),
                             Vec::new(),
                             &mut String::new(),
                             &mut split_context,
@@ -271,7 +269,7 @@ pub async fn make_production_chunks(
                     .sum::<usize>();
                 make_size_limited_chunk(
                     group.chunk_items,
-                    group.batch_groups.into_vec(),
+                    group.batch_group.into_iter().collect(),
                     Vec::new(),
                     size,
                     min_chunk_size,
@@ -288,7 +286,7 @@ pub async fn make_production_chunks(
                         key,
                         GroupedChunkItems {
                             chunk_items,
-                            batch_groups,
+                            batch_group,
                         },
                     )| {
                         let size = chunk_items
@@ -300,10 +298,10 @@ pub async fn make_production_chunks(
                             components: vec![ChunkComponent {
                                 size,
                                 chunk_items: chunk_items.clone(),
-                                batch_groups: batch_groups.clone(),
+                                batch_groups: batch_group.into_iter().collect(),
                             }],
                             chunk_items,
-                            batch_groups,
+                            batch_groups: batch_group.into_iter().collect(),
                             chunk_groups: key.into_parts().1,
                         }
                     },

@@ -387,6 +387,10 @@ function applyEcmascriptMergedUpdate(
       modified.delete(id)
       if (factory) added.delete(id)
       else added.set(id, entry)
+    } else if (added.has(id) && moduleCache.has(id)) {
+      // Another list already runs this module. Only its edit can invalidate
+      // the instance. Replacing the factory here would mask that edit.
+      added.delete(id)
     } else if (factory && hotFactorySources.get(factory) === entry.code) {
       added.delete(id)
       modified.delete(id)
@@ -570,6 +574,20 @@ function markChunkListAsRuntime(chunkListPath: ChunkListPath) {
   runtimeChunkLists.add(chunkListPath)
 }
 
+// A factory is installed once, but HMR must track every chunk that owns it.
+// Strict-mode factories can be nested at the start of the registration.
+function registerChunkModules(
+  path: ChunkPath,
+  factories: CompressedModuleFactories,
+  offset: number
+) {
+  for (let i = offset; i < factories.length; i++) {
+    const item = factories[i]
+    if (Array.isArray(item)) registerChunkModules(path, item, 0)
+    else if (typeof item !== 'function') addModuleToChunk(item, path)
+  }
+}
+
 function registerChunk(registration: ChunkRegistration | RuntimeParams) {
   // An inlined entry-only registration is a bare params object (no source chunk).
   if (!Array.isArray(registration)) {
@@ -581,20 +599,13 @@ function registerChunk(registration: ChunkRegistration | RuntimeParams) {
   if (SUPPORT_COMPONENT_CHUNKS) {
     markChunkComponentsAvailable(chunk)
   }
-  let runtimeParams: RuntimeParams | undefined
-  // When bootstrapping we are passed a single runtimeParams object so we can distinguish purely based on length
-  if (registration.length === 2) {
-    runtimeParams = registration[1] as RuntimeParams
-  } else {
-    let chunkPath = getPathFromScript(chunk)
-    runtimeParams = undefined
-    installCompressedModuleFactories(
-      registration as CompressedModuleFactories,
-      /* offset= */ 1,
-      (id: ModuleId) => addModuleToChunk(id, chunkPath)
-    )
+  if (registration.length === 2 && !Array.isArray(registration[1])) {
+    return BACKEND.registerChunk(chunk, registration[1] as RuntimeParams)
   }
-  return BACKEND.registerChunk(chunk, runtimeParams)
+  const factories = registration as CompressedModuleFactories
+  installCompressedModuleFactories(factories, 1)
+  registerChunkModules(getPathFromScript(chunk), factories, 1)
+  return BACKEND.registerChunk(chunk)
 }
 
 /**

@@ -73,11 +73,17 @@ function setup() {
   shared.hot.accept()
   shared.hot.dispose(() => disposed.push('shared'))
 
-  function registerList(script: string, chunk = 'shared.js') {
+  function registerList(
+    script: string,
+    initialChunk: string | null = 'shared.js',
+    strict = false
+  ) {
+    const chunk = initialChunk ?? 'shared.js'
     if (chunk !== 'shared.js') {
-      context.registerChunk([chunk, 'shared', () => {}])
+      const factories = ['shared', () => {}]
+      context.registerChunk(strict ? [chunk, factories] : [chunk, ...factories])
     }
-    const { send, remove } = subscribe(script, [chunk])
+    const { send, remove } = subscribe(script, initialChunk ? [chunk] : [])
     return {
       update(change: object) {
         send({ chunks: { [chunk]: change } })
@@ -187,18 +193,41 @@ describe('Turbopack HMR with a shared chunk', () => {
     }
   )
 
-  it('keeps a module registered in another chunk after the first list disappears', () => {
-    const { registerList, load, shared, disposed, executions } = setup()
-    const a = registerList('a.js')
-    const b = registerList('b.js', 'other.js')
-    a.remove()
-    expect(disposed).toEqual([])
-    expect(load()).toBe(shared)
+  it.each([false, true])(
+    'applies an edit once when another list gains the chunk (addition first: %s)',
+    (additionFirst) => {
+      const { registerList, load, shared, executions } = setup()
+      const owner = registerList('a.js')
+      const newcomer = registerList('b.js', null)
+      const add = () =>
+        newcomer.edit('v2', {
+          'shared.js': { type: 'added', modules: ['shared'] },
+        })
+      if (additionFirst) add()
+      owner.edit('v2')
+      if (!additionFirst) add()
 
-    b.edit('v2')
-    expect(executions).toEqual(['v2'])
-    expect(disposed).toEqual(['shared'])
-  })
+      owner.remove()
+      expect(load()).not.toBe(shared)
+      expect(executions).toEqual(['v2'])
+    }
+  )
+
+  it.each([false, true])(
+    'keeps a second owner after the first list disappears (strict: %s)',
+    (strict) => {
+      const { registerList, load, shared, disposed, executions } = setup()
+      const a = registerList('a.js')
+      const b = registerList('b.js', 'other.js', strict)
+      a.remove()
+      expect(disposed).toEqual([])
+      expect(load()).toBe(shared)
+
+      b.edit('v2')
+      expect(executions).toEqual(['v2'])
+      expect(disposed).toEqual(['shared'])
+    }
+  )
 
   it('still moves a module when the new chunk repeats an applied edit', () => {
     const { registerList, load, executions } = setup()
