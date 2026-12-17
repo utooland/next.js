@@ -12,9 +12,35 @@ export const replacement = 'namespace-replacement-v2'
 `
 
 describe('Turbopack re-export HMR', () => {
-  const { next } = nextTestSetup({
+  const { next, isTurbopack } = nextTestSetup({
     files: __dirname,
   })
+
+  if (isTurbopack) {
+    it('re-imports updated local bindings from a self-accepted module with re-exports', async () => {
+      const browser = await next.browser('/')
+      const read = async (expected: string) => {
+        await retry(async () => {
+          await browser.elementByCss('#reimport').click()
+          expect(await browser.elementByCss('#reimport').text()).toBe(
+            `${expected} ${expected} forwarded-v1`
+          )
+        })
+      }
+
+      await read('local-v1')
+      await browser.eval('window.beforeReimport = true')
+      await next.patchFile('lib/self-accepted.js', (source) =>
+        source.replace('local-v1', 'local-v2')
+      )
+      await read('local-v2')
+      await next.patchFile('lib/self-accepted.js', (source) =>
+        source.replace('local-v2', 'local-v1')
+      )
+      await read('local-v1')
+      expect(await browser.eval('window.beforeReimport')).toBe(true)
+    })
+  }
 
   it('updates forwarded exports and namespace members without stale values', async () => {
     const browser = await next.browser('/')

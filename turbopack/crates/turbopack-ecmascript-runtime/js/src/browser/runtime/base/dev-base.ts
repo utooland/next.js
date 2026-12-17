@@ -3,7 +3,9 @@
 /// <reference path="../../../shared/runtime/hmr-runtime.ts" />
 
 interface TurbopackDevContext extends TurbopackBrowserBaseContext<HotModule> {
+  m: HotModule
   k: RefreshContext
+  H: (id: ModuleId, original: EsmNamespaceObject) => EsmNamespaceObject
 }
 
 const devContextPrototype = Context.prototype as TurbopackDevContext
@@ -44,7 +46,7 @@ type RefreshContext = {
 
 type RefreshHelpers = RefreshRuntimeGlobals['$RefreshHelpers$']
 
-function getRefreshBoundaryExports<T>(exports: T): T {
+function unwrapAsyncExports<T>(exports: T): T {
   if (
     typeof isAsyncModuleExt === 'function' &&
     exports != null &&
@@ -54,6 +56,22 @@ function getRefreshBoundaryExports<T>(exports: T): T {
     return exports[turbopackExports] as T
   }
   return exports
+}
+
+// A facade can outlive its self-accepted locals. Its normal import handles
+// evaluation and top-level await. Getters need the current exports synchronously.
+devContextPrototype.H = function (id, original) {
+  // Reading an old namespace after disposal must not re-create a removed module.
+  if (!this.m.hot.active) return original
+  if (original === undefined) {
+    // A cycle can read this getter before the facade's import has run.
+    return unwrapAsyncExports(
+      getOrInstantiateModuleFromParent(id, this.m).exports
+    )
+  }
+  return unwrapAsyncExports(
+    getCachedModule(moduleCache, id)?.exports ?? original
+  )
 }
 
 type ModuleFactory = (
@@ -212,7 +230,7 @@ function registerExportsAndSetupBoundaryForReactRefresh(
   module: HotModule,
   helpers: RefreshHelpers
 ) {
-  const currentExports = getRefreshBoundaryExports(module.exports)
+  const currentExports = unwrapAsyncExports(module.exports)
   const prevExports = module.hot.data.prevExports ?? null
 
   helpers.registerExportsForReactRefresh(currentExports, module.id)
