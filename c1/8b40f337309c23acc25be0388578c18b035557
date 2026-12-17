@@ -1,0 +1,14 @@
+turbopack/crates/turbopack-core/src/chunk/chunking/style_production.rs
+  h_68573d66d8a64f 24-34,37-42,84,87-91,206-211,225-227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c18b40f337309c23acc25be0388578c18b035557",
+  "prompts": {},
+  "humans": {
+    "h_68573d66d8a64f": {
+      "author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}
