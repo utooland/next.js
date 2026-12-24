@@ -301,6 +301,8 @@ impl SnapshotCoordinator {
                         not(target_feature = "atomics")
                     ))]
                     {
+                        // `SnapshotReason::waits_for_operations` returns `false` on non-atomic wasm
+                        // so snapshots take `try_begin_snapshot` instead of looping here.
                         let _ = sleep;
                         MutexGuard::unlocked(&mut state, std::hint::spin_loop);
                     }

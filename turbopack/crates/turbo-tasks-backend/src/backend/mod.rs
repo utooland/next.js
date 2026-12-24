@@ -215,6 +215,22 @@ impl SnapshotReason {
     /// Whether this snapshot waits for in-flight operations to settle. Otherwise it is skipped
     /// if any operation is active when it starts.
     fn waits_for_operations(self) -> bool {
+        // On single-threaded wasm without atomics, a synchronous wait loop cannot yield to
+        // suspended operations, so always take the non-blocking `try_begin_snapshot` path.
+        #[cfg(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        ))]
+        {
+            let _ = self;
+            false
+        }
+        #[cfg(not(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        )))]
         // Idle snapshots are opportunistic: an active operation means we are no longer idle, so
         // skip and let the background loop try again rather than pausing the work that woke us.
         !matches!(self, SnapshotReason::IdleTimeout)
