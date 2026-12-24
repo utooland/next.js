@@ -70,6 +70,9 @@ turbo-persistence = { workspace = true }
 [target.'cfg(all(target_family = "wasm", not(target_os = "unknown")))'.dependencies]
 turbo-persistence = { workspace = true, default-features = false }
 
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"
+
 [dev-dependencies]
 async-trait = { workspace = true }
 futures = { workspace = true }

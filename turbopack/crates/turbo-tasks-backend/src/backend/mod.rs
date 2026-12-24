@@ -191,6 +191,8 @@ pub enum TurboTasksBackendJob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SnapshotReason {
     Test,
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    Manual,
     Stop,
     InitialSnapshotTimeout,
     RegularSnapshotInterval,
@@ -201,6 +203,8 @@ impl SnapshotReason {
     fn as_str(self) -> &'static str {
         match self {
             SnapshotReason::Test => "test",
+            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+            SnapshotReason::Manual => "manual",
             SnapshotReason::Stop => "stop",
             SnapshotReason::InitialSnapshotTimeout => "initial snapshot timeout",
             SnapshotReason::RegularSnapshotInterval => "regular snapshot interval",
@@ -253,6 +257,9 @@ pub struct TurboTasksBackend {
     /// Coordinates the operation/snapshot/GC interleaving protocol. See
     /// [`SnapshotCoordinator`] for details.
     snapshot_coord: SnapshotCoordinator,
+    /// Eviction policy controller for explicit manual snapshots on wasm32.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    wasm_eviction_control: Mutex<EvictionControl>,
     /// Serializes calls to `snapshot_and_persist` (and `gc_for_testing`). The coordinator's
     /// `begin_exclusion` asserts that exclusive phases don't overlap; this mutex
     /// enforces that contract for our callers (background loop and
@@ -329,6 +336,8 @@ impl TurboTasksBackend {
             options.active_tracking = false;
         }
         let small_preallocation = options.small_preallocation;
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let eviction_mode = options.eviction_mode;
         let gc_root_ttl = options.gc_root_ttl.unwrap_or(DEFAULT_GC_ROOT_TTL);
         let gc_min_progress = options.gc_min_progress.unwrap_or(GC_MIN_PROGRESS);
         let next_task_id = backing_storage
@@ -365,6 +374,8 @@ impl TurboTasksBackend {
                 small_preallocation,
             }),
             snapshot_coord: SnapshotCoordinator::new(),
+            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+            wasm_eviction_control: Mutex::new(EvictionControl::new(eviction_mode)),
             snapshot_in_progress: Mutex::new(LastPersistenceStatus::Ok),
             stopping: RwLock::new(false),
             activity: ActivityMonitor::new(),
@@ -417,6 +428,49 @@ impl TurboTasksBackend {
             self.options.storage_mode,
             Some(StorageMode::ReadWrite) | Some(StorageMode::ReadWriteOnShutdown)
         )
+    }
+
+    /// Perform a snapshot and persist modified tasks to the backing storage immediately.
+    ///
+    /// Returns `Ok(true)` if new or updated data was written, or `Ok(false)` if persistence is
+    /// disabled or there were no pending modifications.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn persist_snapshot(&self, turbo_tasks: &TurboTasks<TurboTasksBackend>) -> Result<bool> {
+        if !self.should_persist() {
+            return Ok(false);
+        }
+        let Some((_, had_new_data, _)) =
+            self.snapshot_and_persist(None, SnapshotReason::Manual, turbo_tasks)?
+        else {
+            return Ok(false);
+        };
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        {
+            let mut eviction_control = self.wasm_eviction_control.lock();
+            if eviction_control.should_evict(had_new_data) {
+                let _ = self.storage.evict_after_snapshot(None);
+                eviction_control.record_eviction();
+            }
+        }
+        Ok(had_new_data)
+    }
+
+    /// Serialize the in-memory WASM snapshot store to bytes for external persistence (e.g. OPFS).
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn export_wasm_snapshot_bytes(&self) -> Result<Option<Vec<u8>>> {
+        self.backing_storage.export_snapshot_bytes()
+    }
+
+    /// Returns the invalidation reason recorded on the WASM backing store, if any.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn wasm_invalidation_reason(&self) -> Option<String> {
+        self.backing_storage.invalidation_reason()
+    }
+
+    /// Returns whether the WASM backing store contains mutations not yet exported.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn wasm_has_unexported_changes(&self) -> bool {
+        self.backing_storage.has_unexported_changes()
     }
 
     /// Perform a snapshot and then evict all evictable tasks from memory.
@@ -1501,7 +1555,10 @@ impl TurboTasksBackend {
         // SystemTime for wall-clock timestamps in trace events (milliseconds
         // since epoch). Instant is monotonic but has no defined epoch, so it
         // can't be used for cross-process trace correlation.
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let wall_start = SystemTime::now();
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let wall_start = SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64);
         let snapshot_phase = if reason.waits_for_operations() {
             self.snapshot_coord
                 .begin_snapshot(|slow| Self::report_slow_settle_for_snapshot(turbo_tasks, slow))
@@ -1938,6 +1995,10 @@ impl TurboTasksBackend {
         }
         // eagerly drop the task cache before persisting
         self.storage.drop_task_cache();
+        // Browser wasm persists explicitly through `persist_snapshot` +
+        // `export_wasm_snapshot_bytes`; running an in-memory `SnapshotReason::Stop` snapshot during
+        // teardown does wasted work.
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         if self.should_persist()
             && let Err(err) =
                 self.snapshot_and_persist(Span::current().into(), SnapshotReason::Stop, turbo_tasks)
