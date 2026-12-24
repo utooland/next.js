@@ -101,14 +101,27 @@ impl WasmSnapshotStore {
     }
 
     fn export_bytes(&self) -> Result<Option<Vec<u8>>> {
+        self.export_bytes_inner(|| {})
+    }
+
+    fn export_bytes_inner(&self, before_commit: impl FnOnce()) -> Result<Option<Vec<u8>>> {
         if self.invalidation_reason().is_some() {
             return Ok(None);
         }
         let guard = self.state.read();
         let buffer = turbo_bincode_encode(&*guard)
             .map_err(|e| anyhow::anyhow!("Failed to encode WASM snapshot state: {e:?}"))?;
-        // Clear while still holding the read lock so no `save_snapshot` write lock can interleave.
+        before_commit();
+        // Recheck invalidation under its mutex before clearing `dirty_since_export` and returning
+        // bytes so a concurrent `invalidate()` cannot lose the dirty flag or leak invalid state.
+        let reason = self.invalidation_reason.lock();
+        if reason.is_some() {
+            return Ok(None);
+        }
+        // Clear while still holding both the state read lock and the invalidation mutex so no
+        // `save_snapshot` write lock or `invalidate()` can interleave.
         self.dirty_since_export.store(false, Ordering::Release);
+        drop(reason);
         Ok(Some(buffer.to_vec()))
     }
 
@@ -125,6 +138,9 @@ impl WasmSnapshotStore {
         }
 
         let mut state = self.state.write();
+        if self.invalidation_reason().is_some() {
+            return Ok(SnapshotMeta::default());
+        }
         let mut data_items = 0usize;
         let mut meta_items = 0usize;
         let mut task_cache_items = 0usize;
@@ -527,5 +543,28 @@ mod tests {
             .unwrap();
         assert_eq!(meta.data_items, 0);
         assert!(!store.has_unexported_changes());
+    }
+
+    #[test]
+    fn invalidation_during_export_returns_none_and_preserves_dirty_flag() {
+        let store = WasmSnapshotStore::new(WasmSnapshotState::default());
+        store
+            .save_snapshot(None, vec![vec![make_put(11, [4u8; 8], vec![1], vec![2])]])
+            .unwrap();
+        assert!(store.has_unexported_changes());
+
+        let exported = store
+            .export_bytes_inner(|| {
+                store
+                    .invalidate(crate::database::db_invalidation::invalidation_reasons::UNREADABLE);
+            })
+            .unwrap();
+
+        assert!(exported.is_none());
+        assert_eq!(
+            store.invalidation_reason().as_deref(),
+            Some(crate::database::db_invalidation::invalidation_reasons::UNREADABLE)
+        );
+        assert!(store.has_unexported_changes());
     }
 }

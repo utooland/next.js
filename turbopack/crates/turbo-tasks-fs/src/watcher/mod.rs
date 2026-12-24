@@ -785,6 +785,9 @@ impl DiskWatcher {
                 let Some(event) = callback_fs
                     .watcher()
                     .filter_event(event, callback_fs.root_path())
+                    .and_then(|event| {
+                        filter_event_paths(event, |path| callback_fs.is_sys_path_denied(path))
+                    })
                 else {
                     return;
                 };
