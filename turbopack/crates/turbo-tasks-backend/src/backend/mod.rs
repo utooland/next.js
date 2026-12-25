@@ -449,10 +449,18 @@ impl TurboTasksBackend {
     /// Perform a snapshot and persist modified tasks to the backing storage immediately.
     ///
     /// Returns `Ok(true)` if new or updated data was written, or `Ok(false)` if persistence is
-    /// disabled, shutdown has begun, or there were no pending modifications.
+    /// disabled, the store was invalidated, shutdown has begun, or there were no pending changes.
     #[cfg(all(target_family = "wasm", target_os = "unknown"))]
     pub fn persist_snapshot(&self, turbo_tasks: &TurboTasks<TurboTasksBackend>) -> Result<bool> {
-        self.persist_snapshot_inner(turbo_tasks)
+        if self.backing_storage.has_unrecoverable_write_error() {
+            return Ok(false);
+        }
+        match self.persist_snapshot_inner(turbo_tasks) {
+            // Let the failed write disable persistence and skip eviction first. The host still
+            // needs to observe the invalidation reason and remove the snapshot from OPFS.
+            Err(err) if err.is::<crate::wasm_backing_storage::SnapshotInvalidated>() => Ok(false),
+            result => result,
+        }
     }
 
     #[cfg(test)]
@@ -4604,6 +4612,41 @@ mod persist_failure_tests {
         assert!(!task.flags.any_snapshot_pending());
     }
 
+    // The native noop store rejects writes, exercising the same manual snapshot failure
+    // path as a WASM store invalidated after task capture.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rejected_manual_snapshot_keeps_live_output() {
+        use crate::backend::{EvictionMode, OutputValue, TaskDataCategory};
+
+        let tt = TurboTasks::new(TurboTasksBackend::new(
+            BackendOptions {
+                storage_mode: Some(StorageMode::ReadWriteOnShutdown),
+                eviction_mode: EvictionMode::Full,
+                num_workers: Some(1),
+                small_preallocation: true,
+                ..Default::default()
+            },
+            noop_backing_storage(),
+        ));
+        let backend = tt.backend();
+        let id = TaskId::new(1).unwrap();
+        let updated = TaskId::new(3).unwrap();
+        {
+            let mut task = backend.storage.access_mut(id);
+            task.flags.set_restored(TaskDataCategory::Meta);
+            task.set_output(OutputValue::Output(updated));
+            let _ = task.track_modification(SpecificTaskDataCategory::Meta, "test");
+        }
+
+        assert!(backend.persist_snapshot_for_testing(&tt).is_err());
+        assert!(!backend.persist_snapshot_for_testing(&tt).unwrap());
+        let retained = backend.storage.with_task(id, |task| {
+            matches!(task.get_output(), Some(OutputValue::Output(value)) if *value == updated)
+        });
+        assert_eq!(retained, Some(true));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shutdown_waits_for_in_flight_manual_snapshot_and_rejects_new_ones() {
         use std::{
@@ -4682,10 +4725,10 @@ mod persist_failure_tests {
         stop_thread.join().expect("shutdown must not panic");
         assert!(snapshot_done.load(Ordering::Acquire));
         assert!(stop_done.load(Ordering::Acquire));
-        assert_eq!(snap_res.unwrap(), false);
+        assert!(!snap_res.unwrap());
 
         // Once shutdown has started/drained, further manual snapshots are rejected.
-        assert_eq!(backend.persist_snapshot_for_testing(&tt).unwrap(), false);
+        assert!(!backend.persist_snapshot_for_testing(&tt).unwrap());
     }
 
     #[tokio::test(flavor = "multi_thread")]
