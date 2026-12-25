@@ -32,6 +32,7 @@ use turbopack_core::{
     output::{OutputAsset, OutputAssets},
     reference_type::{InnerAssets, ReferenceType},
     source::Source,
+    source_map::{GenerateSourceMap, SourceMapType},
     virtual_source::VirtualSource,
 };
 
@@ -81,6 +82,9 @@ pub enum EvaluateArg {
         source: ResolvedVc<Box<dyn Source>>,
         encoding: SourceContentEncoding,
     },
+    /// The full source map of `source`, parsed as JSON, or `null` when it has none. Read together
+    /// with [`EvaluateArg::SourceContent`] so that the map matches the content.
+    SourceMap(ResolvedVc<Box<dyn Source>>),
 }
 
 impl EvaluateArg {
@@ -119,6 +123,17 @@ impl EvaluateArg {
                         .unwrap_or_default()
                 };
                 JsonValue::String(path)
+            }
+            Self::SourceMap(source) => {
+                let Some(generator) =
+                    ResolvedVc::try_sidecast::<Box<dyn GenerateSourceMap>>(*source)
+                else {
+                    return Ok(Some(JsonValue::Null));
+                };
+                match &*generator.generate_source_map(SourceMapType::Full).await? {
+                    FileContent::Content(file) => serde_json::from_str(&file.content().to_str()?)?,
+                    FileContent::NotFound => JsonValue::Null,
+                }
             }
             Self::Path(path) => {
                 let path = if let Some(relative) = cwd.get_relative_path_to(path) {
