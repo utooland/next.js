@@ -16,15 +16,19 @@
 //! a single scan that classifies GC roots once the graph is quiescent (see
 //! [`TurboTasksBackend::gc_collect`]).
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{
     fmt::Display,
     ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use bincode::{Decode, Encode};
 use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use tokio::time::Instant;
 use turbo_tasks::{TaskId, TurboTasks, scope_unbounded::scope_unbounded_with};
 
 use crate::{
@@ -195,10 +199,13 @@ impl TurboTasksBackend {
         interruptible: bool,
     ) -> (GcStats, GcPassResult, Option<Vec<(TaskId, TtlCounter)>>) {
         // Record the time at the beginning of the loop to have a consistent timestamp for the roots
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let now = js_sys::Date::now() as u64;
 
         let mut roots = self
             .backing_storage

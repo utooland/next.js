@@ -1,5 +1,13 @@
 #![feature(current_thread_id)]
 #![feature(deref_patterns)]
+#![cfg_attr(
+    all(
+        target_family = "wasm",
+        target_os = "unknown",
+        target_feature = "atomics"
+    ),
+    feature(stdarch_wasm_atomic_wait)
+)]
 #![feature(thread_id_value)]
 
 mod backend;
@@ -9,6 +17,8 @@ mod database;
 mod error;
 mod kv_backing_storage;
 mod utils;
+#[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+mod wasm_backing_storage;
 
 use std::path::Path;
 
@@ -81,6 +91,20 @@ pub fn noop_backing_storage() -> TurboBackingStorage {
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub fn noop_backing_storage() -> TurboBackingStorage {
     TurboBackingStorage::new_in_memory()
+}
+
+/// Creates a snapshot-backed `BackingStorage` for browser wasm builds, optionally hydrated
+/// from previously exported snapshot bytes.
+///
+/// # Contract
+/// `WasmSnapshotState` carries no embedded magic header or schema version; callers must validate
+/// build fingerprint compatibility and payload integrity before passing `initial_bytes`.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn wasm_backing_storage(initial_bytes: Option<&[u8]>) -> Result<TurboBackingStorage> {
+    match initial_bytes {
+        Some(bytes) => TurboBackingStorage::from_wasm_snapshot_bytes(bytes),
+        None => Ok(TurboBackingStorage::new_wasm_persistent()),
+    }
 }
 
 /// Opens a Turbopack persistent cache database at the given base path and performs a full

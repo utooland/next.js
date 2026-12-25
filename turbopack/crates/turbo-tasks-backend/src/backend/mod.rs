@@ -191,6 +191,8 @@ pub enum TurboTasksBackendJob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SnapshotReason {
     Test,
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    Manual,
     Stop,
     InitialSnapshotTimeout,
     RegularSnapshotInterval,
@@ -201,6 +203,8 @@ impl SnapshotReason {
     fn as_str(self) -> &'static str {
         match self {
             SnapshotReason::Test => "test",
+            #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+            SnapshotReason::Manual => "manual",
             SnapshotReason::Stop => "stop",
             SnapshotReason::InitialSnapshotTimeout => "initial snapshot timeout",
             SnapshotReason::RegularSnapshotInterval => "regular snapshot interval",
@@ -211,6 +215,22 @@ impl SnapshotReason {
     /// Whether this snapshot waits for in-flight operations to settle. Otherwise it is skipped
     /// if any operation is active when it starts.
     fn waits_for_operations(self) -> bool {
+        // On single-threaded wasm without atomics, a synchronous wait loop cannot yield to
+        // suspended operations, so always take the non-blocking `try_begin_snapshot` path.
+        #[cfg(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        ))]
+        {
+            let _ = self;
+            false
+        }
+        #[cfg(not(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        )))]
         // Idle snapshots are opportunistic: an active operation means we are no longer idle, so
         // skip and let the background loop try again rather than pausing the work that woke us.
         !matches!(self, SnapshotReason::IdleTimeout)
@@ -253,6 +273,9 @@ pub struct TurboTasksBackend {
     /// Coordinates the operation/snapshot/GC interleaving protocol. See
     /// [`SnapshotCoordinator`] for details.
     snapshot_coord: SnapshotCoordinator,
+    /// Eviction policy controller for explicit manual snapshots on wasm32.
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    wasm_eviction_control: Mutex<EvictionControl>,
     /// Serializes calls to `snapshot_and_persist` (and `gc_for_testing`). The coordinator's
     /// `begin_exclusion` asserts that exclusive phases don't overlap; this mutex
     /// enforces that contract for our callers (background loop and
@@ -329,6 +352,8 @@ impl TurboTasksBackend {
             options.active_tracking = false;
         }
         let small_preallocation = options.small_preallocation;
+        #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+        let eviction_mode = options.eviction_mode;
         let gc_root_ttl = options.gc_root_ttl.unwrap_or(DEFAULT_GC_ROOT_TTL);
         let gc_min_progress = options.gc_min_progress.unwrap_or(GC_MIN_PROGRESS);
         let next_task_id = backing_storage
@@ -365,6 +390,8 @@ impl TurboTasksBackend {
                 small_preallocation,
             }),
             snapshot_coord: SnapshotCoordinator::new(),
+            #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+            wasm_eviction_control: Mutex::new(EvictionControl::new(eviction_mode)),
             snapshot_in_progress: Mutex::new(LastPersistenceStatus::Ok),
             stopping: RwLock::new(false),
             activity: ActivityMonitor::new(),
@@ -417,6 +444,81 @@ impl TurboTasksBackend {
             self.options.storage_mode,
             Some(StorageMode::ReadWrite) | Some(StorageMode::ReadWriteOnShutdown)
         )
+    }
+
+    /// Perform a snapshot and persist modified tasks to the backing storage immediately.
+    ///
+    /// Returns `Ok(true)` if new or updated data was written, or `Ok(false)` if persistence is
+    /// disabled, shutdown has begun, or there were no pending modifications.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn persist_snapshot(&self, turbo_tasks: &TurboTasks<TurboTasksBackend>) -> Result<bool> {
+        self.persist_snapshot_inner(turbo_tasks)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn persist_snapshot_for_testing(
+        &self,
+        turbo_tasks: &TurboTasks<TurboTasksBackend>,
+    ) -> Result<bool> {
+        self.persist_snapshot_inner(turbo_tasks)
+    }
+
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    fn persist_snapshot_inner(&self, turbo_tasks: &TurboTasks<TurboTasksBackend>) -> Result<bool> {
+        if !self.should_persist() {
+            return Ok(false);
+        }
+        // Hold `snapshot_in_progress` across the stopping check, snapshot, and post-snapshot
+        // eviction/reclamation so `stop()` drains any in-flight manual snapshot before clearing
+        // the task table.
+        let mut status = self.snapshot_in_progress.lock();
+        if *self.stopping.read() || *status == LastPersistenceStatus::Failed {
+            return Ok(false);
+        }
+        *status = LastPersistenceStatus::Failed;
+        let outcome =
+            self.snapshot_and_persist_locked(None, SnapshotReason::Manual, turbo_tasks)?;
+        *status = LastPersistenceStatus::Ok;
+        let Some((_, had_new_data, gc_outcome)) = outcome else {
+            return Ok(false);
+        };
+        let mut eviction_control = self.wasm_eviction_control.lock();
+        if eviction_control.should_evict(had_new_data) {
+            let _ = self.storage.evict_after_snapshot(None);
+            eviction_control.record_eviction();
+        } else if gc_outcome.is_some() {
+            let _ = self.storage.reclaim_deleted_after_snapshot();
+        }
+        Ok(had_new_data)
+    }
+
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    fn stop_drop_storage_after_drain(&self) {
+        // Reject new manual snapshots and wait for any in-flight snapshot + eviction to finish
+        // before clearing the task table.
+        let mut status = self.snapshot_in_progress.lock();
+        *status = LastPersistenceStatus::Failed;
+        self.storage.drop_task_cache();
+        self.storage.drop_contents();
+        drop(status);
+    }
+
+    /// Serialize the in-memory WASM snapshot store to bytes for external persistence (e.g. OPFS).
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn export_wasm_snapshot_bytes(&self) -> Result<Option<Vec<u8>>> {
+        self.backing_storage.export_snapshot_bytes()
+    }
+
+    /// Returns the invalidation reason recorded on the WASM backing store, if any.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn wasm_invalidation_reason(&self) -> Option<String> {
+        self.backing_storage.invalidation_reason()
+    }
+
+    /// Returns whether the WASM backing store contains mutations not yet exported.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    pub fn wasm_has_unexported_changes(&self) -> bool {
+        self.backing_storage.has_unexported_changes()
     }
 
     /// Perform a snapshot and then evict all evictable tasks from memory.
@@ -1501,7 +1603,10 @@ impl TurboTasksBackend {
         // SystemTime for wall-clock timestamps in trace events (milliseconds
         // since epoch). Instant is monotonic but has no defined epoch, so it
         // can't be used for cross-process trace correlation.
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let wall_start = SystemTime::now();
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let wall_start = SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64);
         let snapshot_phase = if reason.waits_for_operations() {
             self.snapshot_coord
                 .begin_snapshot(|slow| Self::report_slow_settle_for_snapshot(turbo_tasks, slow))
@@ -1936,16 +2041,28 @@ impl TurboTasksBackend {
             // Storage is still alive here and no new aggregation updates can start.
             self.verify_aggregation_edges();
         }
-        // eagerly drop the task cache before persisting
-        self.storage.drop_task_cache();
-        if self.should_persist()
-            && let Err(err) =
-                self.snapshot_and_persist(Span::current().into(), SnapshotReason::Stop, turbo_tasks)
+        // Browser wasm persists explicitly through `persist_snapshot` +
+        // `export_wasm_snapshot_bytes`; drain any in-flight manual snapshot and reject new ones
+        // before clearing the task table.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        self.stop_drop_storage_after_drain();
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         {
-            // We don't treat this as a failure, just warn that the cache is broken and keep going.
-            eprintln!("WARNING: Saving the filesystem cache failed:\n    {err:#}");
+            // eagerly drop the task cache before persisting
+            self.storage.drop_task_cache();
+            if self.should_persist()
+                && let Err(err) = self.snapshot_and_persist(
+                    Span::current().into(),
+                    SnapshotReason::Stop,
+                    turbo_tasks,
+                )
+            {
+                // We don't treat this as a failure, just warn that the cache is broken and keep
+                // going.
+                eprintln!("WARNING: Saving the filesystem cache failed:\n    {err:#}");
+            }
+            self.storage.drop_contents();
         }
-        self.storage.drop_contents();
         // Do final cleanup, this is best effort and unfailable
         self.backing_storage.shutdown();
     }
@@ -4485,5 +4602,159 @@ mod persist_failure_tests {
             "the second snapshot must not start"
         );
         assert!(!task.flags.any_snapshot_pending());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_waits_for_in_flight_manual_snapshot_and_rejects_new_ones() {
+        use std::{
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            time::Duration,
+        };
+
+        use crate::backend::EvictionMode;
+
+        let tt = TurboTasks::new(TurboTasksBackend::new(
+            BackendOptions {
+                storage_mode: Some(StorageMode::ReadWriteOnShutdown),
+                eviction_mode: EvictionMode::Full,
+                num_workers: Some(1),
+                small_preallocation: true,
+                gc: Some(false),
+                ..Default::default()
+            },
+            noop_backing_storage(),
+        ));
+        let backend = tt.backend();
+        let task_id = TaskId::new(1).unwrap();
+        {
+            let mut task = backend.storage.access_mut(task_id);
+            task.flags.set_new_task(true);
+            let _ = task.track_modification(SpecificTaskDataCategory::Data, "test");
+            task.flags.set_deleted(true);
+        }
+
+        // Hold the task's shard lock so the in-flight manual snapshot blocks after entering
+        // `snapshot_in_progress`.
+        let snapshot_done = Arc::new(AtomicBool::new(false));
+        let stop_done = Arc::new(AtomicBool::new(false));
+
+        let rt_handle = tokio::runtime::Handle::current();
+        let (snap_thread, stop_thread) = backend.storage.with_task_shard_read_lock(task_id, || {
+            let tt_snap = tt.clone();
+            let snapshot_done_c = snapshot_done.clone();
+            let snap_handle = rt_handle.clone();
+            let snap_thread = std::thread::spawn(move || {
+                let _guard = snap_handle.enter();
+                let res = tt_snap.backend().persist_snapshot_for_testing(&tt_snap);
+                snapshot_done_c.store(true, Ordering::Release);
+                res
+            });
+
+            // Wait until the manual snapshot has acquired `snapshot_in_progress`.
+            while backend.snapshot_in_progress.try_lock().is_some() {
+                std::thread::yield_now();
+            }
+
+            let tt_stop = tt.clone();
+            let stop_done_c = stop_done.clone();
+            let stop_handle = rt_handle.clone();
+            let stop_thread = std::thread::spawn(move || {
+                let _guard = stop_handle.enter();
+                tt_stop.backend().stopping();
+                tt_stop.backend().stop_drop_storage_after_drain();
+                stop_done_c.store(true, Ordering::Release);
+            });
+
+            std::thread::sleep(Duration::from_millis(25));
+            assert!(
+                !stop_done.load(Ordering::Acquire),
+                "shutdown must wait for the in-flight manual snapshot before clearing storage"
+            );
+            (snap_thread, stop_thread)
+        });
+
+        let snap_res = snap_thread
+            .join()
+            .expect("in-flight manual snapshot must not panic");
+        stop_thread.join().expect("shutdown must not panic");
+        assert!(snapshot_done.load(Ordering::Acquire));
+        assert!(stop_done.load(Ordering::Acquire));
+        assert_eq!(snap_res.unwrap(), false);
+
+        // Once shutdown has started/drained, further manual snapshots are rejected.
+        assert_eq!(backend.persist_snapshot_for_testing(&tt).unwrap(), false);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_snapshot_gc_with_eviction_off_reclaims_deleted_tasks() {
+        use std::path::PathBuf;
+
+        use crate::{BackingStorageOptions, GitVersionInfo, backend::EvictionMode};
+
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = TempDirGuard(std::env::temp_dir().join(format!(
+            "turbo-tasks-manual-gc-{}-{unique}",
+            std::process::id()
+        )));
+        std::fs::create_dir_all(&dir.0).unwrap();
+
+        let (backing_storage, _) = crate::turbo_backing_storage(
+            &dir.0,
+            &GitVersionInfo {
+                describe: "test-unversioned",
+                dirty: false,
+            },
+            BackingStorageOptions {
+                is_short_session: true,
+                skip_compaction: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let tt = TurboTasks::new(TurboTasksBackend::new(
+            BackendOptions {
+                storage_mode: Some(StorageMode::ReadWriteOnShutdown),
+                eviction_mode: EvictionMode::Off,
+                num_workers: Some(1),
+                small_preallocation: true,
+                gc: Some(true),
+                ..Default::default()
+            },
+            backing_storage,
+        ));
+        let backend = tt.backend();
+
+        let mut next_id = 1u32;
+        for _round in 0..4 {
+            for _ in 0..100 {
+                let task_id = TaskId::new(next_id).unwrap();
+                next_id += 1;
+                let mut task = backend.storage.access_mut(task_id);
+                task.flags.set_new_task(true);
+                let _ = task.track_modification(SpecificTaskDataCategory::Data, "test");
+                task.flags.set_deleted(true);
+            }
+            backend.persist_snapshot_for_testing(&tt).unwrap();
+        }
+
+        let remaining = backend.storage.len_for_testing();
+        assert_eq!(
+            remaining, 0,
+            "deleted tasks must be reclaimed even when eviction is Off"
+        );
     }
 }

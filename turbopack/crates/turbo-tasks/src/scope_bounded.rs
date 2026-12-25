@@ -63,20 +63,25 @@ impl ScopeInner {
         let _span = info_span!("blocking").entered();
 
         // Park up to 1ms without block_in_place to avoid the overhead.
-        const TIMEOUT: Duration = Duration::from_millis(1);
-        let beginning_park = Instant::now();
+        // `thread::park_timeout` calls `std::time::Instant::now()`, which panics on
+        // `wasm32-unknown-unknown`.
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        {
+            const TIMEOUT: Duration = Duration::from_millis(1);
+            let beginning_park = Instant::now();
 
-        let mut timeout_remaining = TIMEOUT;
-        loop {
-            thread::park_timeout(timeout_remaining);
-            if self.remaining_tasks.load(Ordering::Acquire) == 0 {
-                return;
+            let mut timeout_remaining = TIMEOUT;
+            loop {
+                thread::park_timeout(timeout_remaining);
+                if self.remaining_tasks.load(Ordering::Acquire) == 0 {
+                    return;
+                }
+                let elapsed = beginning_park.elapsed();
+                if elapsed >= TIMEOUT {
+                    break;
+                }
+                timeout_remaining = TIMEOUT - elapsed;
             }
-            let elapsed = beginning_park.elapsed();
-            if elapsed >= TIMEOUT {
-                break;
-            }
-            timeout_remaining = TIMEOUT - elapsed;
         }
 
         // Park with block_in_place to allow to continue other work

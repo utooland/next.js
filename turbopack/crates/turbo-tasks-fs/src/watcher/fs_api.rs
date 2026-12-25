@@ -30,6 +30,11 @@ pub(crate) trait DiskFileSystemWatcherApi: Send + Sync + 'static {
         &self,
         reason: impl Fn(&Path) -> R + Sync,
     );
+    /// Returns whether the given absolute/system path falls inside any exact root-relative
+    /// `denied_paths` prefix configured on this filesystem.
+    fn is_sys_path_denied(&self, _path: &Path) -> bool {
+        false
+    }
 }
 
 impl DiskFileSystemWatcherApi for DiskFileSystemInner {
@@ -78,5 +83,25 @@ impl DiskFileSystemWatcherApi for DiskFileSystemInner {
         reason: impl Fn(&Path) -> R + Sync,
     ) {
         self.invalidate_with_reason(reason);
+    }
+
+    fn is_sys_path_denied(&self, path: &Path) -> bool {
+        if self.denied_paths.is_empty() {
+            return false;
+        }
+        let relative = path.strip_prefix(self.root_path()).unwrap_or(path);
+        let normalized = relative
+            .components()
+            .filter_map(|component| match component {
+                std::path::Component::Normal(part) => Some(part.to_string_lossy()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        self.denied_paths.iter().any(|denied_path| {
+            normalized.starts_with(denied_path.as_str())
+                && (normalized.len() == denied_path.len()
+                    || normalized.as_bytes().get(denied_path.len()) == Some(&b'/'))
+        })
     }
 }

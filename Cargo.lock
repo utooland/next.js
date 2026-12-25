@@ -9334,6 +9334,7 @@ dependencies = [
  "indexmap 2.14.0",
  "indoc",
  "jiff",
+ "js-sys",
  "lz4_flex",
  "parking_lot",
  "rand 0.10.1",
