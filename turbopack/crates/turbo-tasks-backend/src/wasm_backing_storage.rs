@@ -122,7 +122,7 @@ impl WasmSnapshotStore {
         // `save_snapshot` write lock or `invalidate()` can interleave.
         self.dirty_since_export.store(false, Ordering::Release);
         drop(reason);
-        Ok(Some(buffer.to_vec()))
+        Ok(Some(buffer))
     }
 
     fn save_snapshot<I>(
