@@ -1,0 +1,357 @@
+turbopack/crates/turbopack-node/src/evaluate.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 38-41,78-81,117-126,152-153,422-428,666,732-741,1073-1094
+turbopack/crates/turbopack/src/module_options/module_options_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 336-338
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/output/index.entry.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-5
+turbopack/crates/turbopack-browser/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 34-35,47-49
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/dev/hmr-client/hmr-client.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 88-90,97-98,103-104,111,132-133,139,151-156,589-590,597-598,605-606,614-615,619-622,644-648
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/_turbopack__runtime.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-4
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-types.d.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 97,132-133,142,179,188,191-192
+turbopack/crates/turbopack-node/js/src/web_worker/evaluate.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-116
+test/production/escheck-output/app/tla.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-3
+turbopack/crates/turbopack-core/src/resolve/parse.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 166-179
+turbopack/crates/turbopack-ecmascript/src/code_gen.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 45-47,57-60
+turbopack/crates/turbopack-node/src/process_pool/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 644
+turbopack/crates/turbopack-node/js/src/web_worker/globals.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-9
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1ey0gdefrn1zs.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 5-6,15-16,30
+turbopack/crates/turbo-tasks/src/parallel.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 36,42-62
+turbopack/crates/turbo-tasks-fs/src/path.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 191
+turbopack/crates/turbopack-core/src/environment.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 8,368-426,429-447,465-476,497-539,583-622
+turbopack/crates/turbopack/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 40-41,45
+turbopack/crates/turbopack-nodejs/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 10-11
+turbopack/crates/turbopack-node/src/worker_pool/operation.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 16-19,64-66,87,89-90
+  s_91ab1c1d31f850::t_4c690b44413ae1 21
+turbopack/crates/turbo-rcstr-macros/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 41-50,56,60-70,78
+turbopack/crates/turbopack-dev-server/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 33,49-55
+turbopack/crates/turbopack-nodejs/src/ecmascript/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 2-5
+turbopack/crates/turbopack-ecmascript/src/minify.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 9-10,28,47-65,83,109,116-118,153-154,170-214,216-224,226-263,265-267,269,317,335-336,368-373,375-469,906-978
+turbopack/crates/turbopack-core/src/module_graph/binding_usage_info.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 81-105,449,455-457,459
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/input/runtime.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-3
+turbopack/crates/turbopack-core/src/source_map/source_map_asset.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 28-30,62-76,117-119
+turbopack/crates/turbo-tasks-hash/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 22-24
+turbopack/crates/turbo-tasks-backend/src/backend/operation/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 22,671,673-675,677-679,866,888,896-898,900-902,3497
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 7,10,28,30,32,37,41,46,54-56,69,77,83,90-110,112-113,118-137,170-211,215,234,257-292,297,303,306-307,329-340,347,355,357-360,364,376-386,436,439,485-498,538-541
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/nested_async.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-11
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/index.entry.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2
+turbopack/crates/turbo-tasks-fs/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 21,42-43
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/dev-protocol.d.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 102
+turbopack/crates/turbopack-nodejs/src/chunking_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 10,506-512,541-542,544,549,551-555
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/options.json
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-5
+packages/next/src/client/next-dev-turbopack.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 7
+turbopack/crates/turbopack-dev-server/src/source/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 7,9
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/chained_async.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-5
+turbopack/crates/turbo-tasks-backend/src/database/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 4
+turbopack/crates/turbo-tasks-fs/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 61-68
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/single_entry_chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 79-88,95,100
+turbopack/crates/turbopack-core/src/source_map/utils.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 14-18,109-113,140-149,151-153,155-160,345-346,350-353
+turbopack/crates/turbopack-browser/src/chunking_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2,6-7,15,17,29,46,86-92,98-102,223-229,303-327,427-428,444-445,484,491-505,540,547,569-574,586,594,601-602,610,612-622,626,726-731,754-769,807-821,869,873-891,893-900,902-955,957,960-965,972-975,983-984,1021-1022,1024,1027-1061,1130-1131,1153,1159-1189,1266-1289,1317,1319-1321,1323-1330,1333-1358,1360,1369,1403-1415,1775-2087
+turbopack/crates/turbopack-ecmascript/src/references/external_module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 41-43,55,57,78,80,153,156-186,191,207-216,225-247,253-259,261-266,269-277,281,284,289-290,294,297-298,300-304,321-331,336-355,377-398,439-442,486,524,542,548,551-561
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/self-contained/runtime-backend-self-contained.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 37
+turbopack/crates/turbopack-browser/src/ecmascript/worker.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 8,24-25,56-58,60-67,69-70,101,104,145-158,194,205-208,260-279,312-333
+turbopack/crates/turbopack-ecmascript/src/chunk/chunk_type.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 2,5-7,41-74,76
+turbopack/crates/turbopack-ecmascript-runtime/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 12-13
+turbopack/crates/turbopack-static/src/ecma.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 17,106-132
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/options.json
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-5
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/output/bf321_tests_snapshot_evaluated_entrry_async_runtime_entry_input_2050ggixfvipd.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-21
+test/production/escheck-output/index.test.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 100-134
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/side-effect.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-utils.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 957-1024
+turbopack/crates/turbopack-dev-server/src/source/asset_graph.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 26-48,54,75,78-82,85-86,91-95,100,111,304-307,326-328,331,412-427
+turbopack/crates/turbo-tasks-backend/src/kv_backing_storage.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2,10-12,14,16,18-21,23,28,31,41-51,54,62,69,72,79,86,89,96,103,117,137,161,181,187-190,300,334,612-688,698,727
+turbopack/crates/turbopack-css/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 38
+turbopack/crates/turbo-tasks-fs/src/disk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 43-44,319,401,427,531-551,629,925,954-1012,1025,1028-1032,1045,1050,1119,1137-1150,1165,1188-1206,1268-1273,1470-1473,1643,1653-1657,1744,1751-1756,2744
+  s_91ab1c1d31f850::t_81098296929bc6 9,15-19,38-40,1976,1984,2001,2068-2069,2072-2073,2080-2081,2088-2093,2096,2162-2187,2189
+  s_91ab1c1d31f850::t_a69915c4f7a540 3-4
+  s_91ab1c1d31f850::t_f826ba2ac5b6e8 2190
+  s_91ab1c1d31f850::t_90d06e786ba18e 2188,2191
+turbopack/crates/turbopack-ecmascript/src/runtime_functions.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 82,92,101-102,106,116,144-145
+turbopack/crates/turbopack-ecmascript/src/emit_options.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 67-92,100,111-113,127-139
+turbopack/crates/turbopack-ecmascript/src/side_effect_optimization/facade/module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 167
+turbopack/crates/turbopack-node/build.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-6
+turbopack/crates/turbopack-css/src/references/url.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 85
+turbopack/crates/turbopack-tests/tests/snapshot.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 85-86,191,542-551,557
+turbopack/crates/turbopack-node/js/src/transforms/postcss.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 8,50-54,138-150
+test/production/escheck-output/app/foo/page.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 3-7,9-13
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/bf321_tests_snapshot_basic_cycle-shared-chunk_input_entry-b_15gxo7f7toew2.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 15
+turbopack/crates/turbopack-node/js/src/web_worker/transforms.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 1
+turbopack/crates/turbo-tasks-fs/src/embed/dir.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,18,23-24,26
+turbopack/crates/turbopack-css/src/chunk/single_item_chunk/chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 7,52,55,148-161
+turbopack/crates/turbopack-node/js/tsconfig.json
+  s_91ab1c1d31f850::t_bda30af133ea7b 17
+turbopack/crates/turbopack-ecmascript/src/module_fragments/graph.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1137
+turbopack/crates/turbopack-ecmascript/src/references/async_module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 5-11,26,220-227,233-237,244-281,283-287,293-421
+turbopack/crates/turbopack-ecmascript/src/references/esm/base.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1138
+turbopack/crates/turbopack-ecmascript/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 53,105
+turbopack/crates/turbo-tasks/src/manager.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 18,29,860-863,1182,1602-1605,2026-2027
+turbopack/crates/turbopack/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 68,266,277,292,742-743,1258,1260
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/780ce_turbopack-tests_tests_snapshot_basic_cycle-shared-chunk_input_1mum5bufmttii.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 81
+turbopack/crates/turbo-tasks-backend/src/database/key_value_database.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,11-12
+turbopack/crates/turbopack-ecmascript/src/transform/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 11-12,24,71-92,165-166,174,419,430-439,445,451
+turbopack/crates/turbo-tasks-backend/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 16,19-22,55,72,77-85,92,129
+turbopack/crates/turbopack-browser/src/ecmascript/chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 5,46,49,180-196
+test/production/escheck-output/app/tla-page/page.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-7
+turbopack/crates/turbo-tasks/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 47-48,57-62,82-86
+turbopack/crates/turbopack/src/module_options/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 39,266,485-487,531-532,708,722,883,897,934-935,940,965,982,999,1019
+turbopack/crates/turbopack-core/src/resolve/plugin.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 16
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/runtime-base.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 23-24,35-45,48,69-82,336-366,431,433,578,605-607,609-611
+turbopack/crates/turbopack-browser/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 4
+turbopack/crates/turbopack/src/module_options/module_rule.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 18,148,158,178,245-246,291-292,305,309-315
+turbopack/crates/turbopack-nodejs/src/ecmascript/node/entry/chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 9,11,33,71-93,186-197
+turbopack/crates/turbopack-nodejs/src/ecmascript/node/entry/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,4
+turbopack/crates/turbo-tasks/src/priority_runner.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 13,19
+turbopack/crates/turbopack-css/src/chunk/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 12,69,72,207-210,213-214,216-220,442-455
+turbopack/crates/turbopack-nodejs/src/ecmascript/node/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,4-6
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/output/_0a277ndz0thmo.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-507
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/input/index.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared-node/base-externals-utils.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 59-93
+turbopack/crates/turbopack-ecmascript/src/references/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1325-1333,1335-1356,2288-2299
+Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 295,324,326,338,368,392-395
+turbopack/crates/turbopack-node/src/lib.rs
+  s_91ab1c1d31f850::t_ff31717ce98f31 36
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/async_module.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/util.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-3
+turbopack/crates/turbopack-ecmascript/src/parse.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 625,675-676,679
+turbopack/crates/turbo-tasks-backend/src/database/db_versioning.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2,6,10-13,15,17,35,40,59,194,221-229,232,249,267,288
+turbopack/crates/turbopack-browser/src/ecmascript/list/content.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 41,76-80,83,116,133,142,145-146,150,153
+turbopack/crates/turbopack-ecmascript/src/analyzer/imports.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 19,855-856,861,872-875,980-994,1077-1085,1089-1111,1565-1567,1573-1591,1689,1703,1706,1708-1730,2215-2217
+turbopack/crates/turbopack-ecmascript/src/analyzer/graph/eval_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 52,58-81,157,171-174,582-872
+turbopack/crates/turbopack-mdx/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 7,132-135,137-140,142-144,146-148,150-158,160-163,165-180,182,184-190,192-221,223-236
+turbopack/crates/turbopack-node/src/worker_pool/web_worker.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-185
+turbopack/crates/turbopack-ecmascript/src/async_chunk/module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 26,182-186,188,191-220,225-226,231,260-261,272-273,285,294-295,304
+turbopack/crates/turbopack-ecmascript/src/worker_chunk/module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 16,134,323-372,376
+turbopack/crates/turbopack-css/src/asset.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 2,51,67,79,104,198-200
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/module-cache.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 7-8,23,33-75,77-175
+turbopack/crates/turbopack-core/src/resolve/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 23,546,548,558,560,1728-1729,1731-1778,2197-2199,2201-2269,2273,2277-2281,3247-3251
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 47-58,70-73,215,550,560
+turbopack/crates/turbopack-browser/src/ecmascript/content.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 63-69,73-78,138-139
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/runtime.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 2,5,15,31,40,45,74,82-87,91,131,134,177-190
+turbopack/crates/turbopack-css/src/process.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 396,423,466-467,472-481,495,497-513,520,537-542,546,562,578-585,587,590-594,597-599,652-660,671-675,720,725,732
+turbopack/crates/turbopack-node/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 18,61-65
+  s_91ab1c1d31f850::t_4c690b44413ae1 17
+turbopack/crates/turbopack-ecmascript/src/lib.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 142,1376-1383,1409-1416,1419-1437,1506,1838-1840,1843,1892,2581,2602-2605,2640-2656,2670-2676,2715-2720
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/dom/runtime-backend-dom.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 121,126,267-268,272-293,295,298-314
+turbopack/crates/turbopack-node/src/worker_pool/worker_thread.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 3,14,36-44,49,65-71,78-81,84-92,102,104,106,123,128-129,131,149,157,182,195
+turbopack/crates/turbo-tasks-fs/src/watcher/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,12-19,21,26-28,37-40,44-45,48,51-54,56-57,62,102-104,135,169,189-193,196,198-201,219-224,227-228,231-232,238-240,293,309,322,328,338,344,473,481-488,497-503,505,515,558-610,615-620,625-645,649-651,655-675,761-848,862,928-931,1040,1050,1224,1445-1520,1598,1607,1797-1861,2279-2421
+turbopack/crates/turbopack-tests/tests/snapshot/basic/cycle-shared-chunk/output/bf321_tests_snapshot_basic_cycle-shared-chunk_input_entry-a_1e2yksiwfrhge.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 15
+turbopack/crates/turbopack-node/src/worker_pool/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 20-23,31,38-40,43-51,61,140,142-144,182-189,193-200
+  s_91ab1c1d31f850::t_4c690b44413ae1 32
+turbopack/crates/turbo-tasks-fs/src/content.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 21-22,105,159-206,537-541
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/input/index.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-20
+turbopack/crates/turbo-tasks/src/scope_bounded.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 22,26
+turbopack/crates/turbopack-css/src/references/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 39-45,139,190-221
+turbopack/crates/turbopack-node/js/src/transforms/webpack-loaders.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 21,598,701-709
+turbopack/crates/turbopack-ecmascript/src/merged_module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 22-39
+turbopack/crates/turbopack-browser/src/ecmascript/list/asset.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 32
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/dev-globals.d.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 11-13
+turbopack/crates/turbo-tasks/src/duration_span.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1
+turbopack/crates/turbopack-ecmascript/src/manifest/loader_module.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 22-23,130,135-163,218-219,221-223,240
+turbopack/crates/turbopack-resolve/src/typescript.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 97,282-283,289,303-310
+turbopack/crates/turbopack-tests/tests/snapshot/basic/async_to_generator/output/ad3e4_tests_snapshot_basic_async_to_generator_input_index_0jq76iu6tj3cp.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2339
+turbopack/crates/turbo-tasks-fs/src/wasm_fs_offload.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-21
+turbopack/crates/turbopack-test-utils/src/snapshot.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 33-38,47-51,55,211-217
+turbopack/crates/turbopack-core/src/ident.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 9-11,228-242,244-246,349-350,356-359,439-441,470,478-528
+turbopack/crates/turbo-tasks-backend/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 70
+turbopack/crates/turbopack-ecmascript/src/analyzer/graph/visitor.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1220
+turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 8,35,38-39,44-61,68,76,135-144,151-154,156-157,162-169,173-178,180-185,188,274-281,292,311-345,358,377
+crates/next-napi-bindings/Cargo.toml
+  s_91ab1c1d31f850::t_bda30af133ea7b 96
+turbopack/crates/turbopack-tests/tests/snapshot/evaluated_entrry/async_runtime_entry/output/_turbopack__runtime.js
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-1135
+turbopack/crates/turbo-tasks-fs/src/util.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-2,10,41-42,44-61
+turbopack/crates/turbopack-ecmascript/src/references/pattern_mapping.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 31,419-425
+turbopack/crates/turbopack-css/src/module_asset.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 282-299
+turbopack/crates/turbo-tasks-backend/src/backend/activity.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 127,130,154,195,200
+turbopack/crates/turbopack-ecmascript/src/references/esm/module_item.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 39,55
+turbopack/crates/turbo-tasks-backend/src/utils/stopwatch.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 1,64
+turbopack/crates/turbopack-ecmascript-runtime/js/src/nodejs/runtime.web.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 1-312
+turbopack/crates/turbopack-browser/src/ecmascript/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 10-11,13
+turbopack/crates/turbopack-ecmascript/src/single_file_ecmascript_output.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 6,8-12,36,39,47-51,54,60-95
+turbopack/crates/turbopack-node/src/transforms/postcss.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 8,68,111,123,131,152,168,174-180,352,354-367,377-379,388,392-407,411-414,417,421,423-495,499-502,515-516,518-521,524,531-605,608,686-690,692-709,711-715,722-728,747-751,773
+  s_91ab1c1d31f850::t_e98be20ecc10c8 9,659,710,717
+turbopack/crates/turbopack-nodejs/src/ecmascript/node/entry/runtime.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 153,156
+turbopack/crates/turbopack-core/src/chunk/chunking_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 453-465
+turbopack/crates/turbopack-nodejs/src/ecmascript/node/chunk.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 51,54,73-76
+turbopack/crates/turbopack/src/evaluate_context.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 78
+turbopack/crates/turbopack-ecmascript/src/module_canonicalization.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 12,58-62,96
+turbopack/crates/turbopack-ecmascript/src/analyzer/well_known/mod.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 692-720
+turbopack/crates/turbopack-ecmascript/src/references/esm/export.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 44-46,1115-1136,1167-1173,1289-1299,1335-1337,1339-1343,1351,1353-1418,1420-1429,1431-1437,1440,1442-1444,1448-1479,1490-1492
+turbopack/crates/turbopack-core/src/code_builder.rs
+  s_91ab1c1d31f850::t_bda30af133ea7b 19,190-198,235,442-472
+turbopack/crates/turbopack-ecmascript/js/src/worker/browser/createWorker.ts
+  s_91ab1c1d31f850::t_bda30af133ea7b 26-28,38,43,50,79-83,103-110,113-114,118-119,124-135
+turbopack/crates/turbopack-ecmascript/src/chunk/content.rs
+  s_91ab1c1d31f850::t_7f50c023b1218a 6,17-19,23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b5484b6761316f23dcff97968005670fb2385854",
+  "prompts": {},
+  "sessions": {
+    "s_91ab1c1d31f850": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a239ce-21d8-7802-9d4b-ae1823b7d8cd",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

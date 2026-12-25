@@ -1,0 +1,22 @@
+turbopack/crates/turbo-tasks-backend/tests/shutdown_cancellation.rs
+  s_0425f6cfbb996a::t_c6ab97317bdaf9 2,5,10,16-18,21,86-105,112-151,155-160,165
+  s_0425f6cfbb996a::t_25c461df25224e 106-111,152-154,161-164
+turbopack/crates/turbo-tasks/src/manager.rs
+  s_0425f6cfbb996a::t_dd07ba3b98b543 975-977,1005,1009,1319-1326,1354-1356,1836-1845,1931-1932,1937-1939
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1fd49777f2b39e82e1b2b3c8aec4fcbdf1e6f390",
+  "prompts": {},
+  "sessions": {
+    "s_0425f6cfbb996a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f61-3b70-7cb2-a9fe-d2cd56ab3c5e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

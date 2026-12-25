@@ -1,0 +1,131 @@
+crates/next-api/src/analyze.rs
+  s_c43c7ad08e4eba::t_fb64e8262c16b5 944
+turbopack/crates/turbopack-ecmascript/src/references/pattern_mapping.rs
+  s_c43c7ad08e4eba::t_30bc541a97457f 17,95,97,352,427,497,521
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 428-429
+turbopack/crates/turbopack-core/src/chunk/availability_info.rs
+  s_c43c7ad08e4eba::t_2dae5f6fb3f8f8 50,185-190,197,208,210
+  s_c43c7ad08e4eba::t_fd7de0d038e657 53-69,79-87,94,145,155,182-184,235,257
+  s_c43c7ad08e4eba::t_fd481f6302b7c2 6,9,32-33,42,48-49,51-52,246-256,258
+crates/next-api/src/server_actions.rs
+  s_c43c7ad08e4eba::t_e5d0cbaeff0c2c 1374,1391,1393
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 42-44
+turbopack/crates/turbopack-core/src/chunk/chunk_group.rs
+  s_c43c7ad08e4eba::t_fd7de0d038e657 18-19,167-169,171,786-789,846-849
+  s_c43c7ad08e4eba::t_2dae5f6fb3f8f8 330,472,474,479,485,871
+  s_c43c7ad08e4eba::t_806b42bd6a3b67 152,154-155,158-165,170,174,177,180,182-184
+turbopack/crates/turbopack-core/src/chunk/mod.rs
+  s_c43c7ad08e4eba::t_fd7de0d038e657 327-329
+  s_c43c7ad08e4eba::t_4ea2bd69e01183 325-326,330-337,366-367,415,462-468,510,550-551
+turbopack/crates/turbopack-browser/src/chunking_context.rs
+  s_c43c7ad08e4eba::t_9b2c6bde3f3f3c 2182
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 23-24,1230-1233,1710-1711
+  s_c43c7ad08e4eba::t_a9ecda9e68326e 646-649,651-659,661-665,690-756
+  s_c43c7ad08e4eba::t_6dbd5d7543d19e 669,675,999-1008,1235-1242,1244-1247,1268-1273,1276-1282,1370,1743
+  s_c43c7ad08e4eba::t_8f306c6f0aa0e7 1679,1705,1707,1750,1760,1762
+  s_29527ad7f1a841::t_9522ec33f655b3 650,660,757,1243
+crates/next-api/src/analyze/membership.rs
+  s_c43c7ad08e4eba::t_669c540c5e79e1 20
+  s_c43c7ad08e4eba::t_5fc898fc0351b0 98,105-111,114-116
+turbopack/crates/turbopack-ecmascript/src/manifest/loader_module.rs
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 55-58,74-77,178-179
+  s_c43c7ad08e4eba::t_69ee6d217b5839 10,21,49,59,78,86-90,269-273
+turbopack/crates/turbopack-ecmascript/src/lib.rs
+  s_c43c7ad08e4eba::t_e3cac61ae6727a 213-214,216,273
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 272
+  s_c43c7ad08e4eba::t_d811f70e567825 215
+turbopack/crates/turbopack-ecmascript/src/async_chunk/mod.rs
+  s_c43c7ad08e4eba::t_a585488f932b6e 10,20-23,27-31,38-42
+  s_c43c7ad08e4eba::t_586a950fa0ff3e 60
+  s_c43c7ad08e4eba::t_1d15357489cfef 1-5,9,11-17,43-52,57-59,61-62,64-66,72-73,80-82,88-91,98-108,113-123,127-143
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 6-8,24-26,32-37,53-56,67-71,74-79,83-87,94-95,110-112,124-126
+  s_c43c7ad08e4eba::t_ff0b5b5a23085a 63,92-93,96-97,109
+turbopack/crates/turbopack-ecmascript/src/analyzer/imports.rs
+  s_c43c7ad08e4eba::t_e3cac61ae6727a 522-523,541,1791,1795-1798,1817-1821,1828-1833,1839,1846-1882,1884-1886,1888-1889,1891-1894
+  s_c43c7ad08e4eba::t_f9293acf84f020 1984-1998
+  s_7187184d90f7a6::t_a5f91af9f0dc64 1883,1887,1890,1895
+turbopack/crates/turbopack/src/module_options/mod.rs
+  s_c43c7ad08e4eba::t_e3cac61ae6727a 254,355
+turbopack/crates/turbopack-ecmascript/src/async_chunk/proxy.rs
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 291-292
+turbopack/crates/turbopack-core/src/chunk/chunking_context.rs
+  s_c43c7ad08e4eba::t_eadd113971c9ae 567,570-574
+  s_29527ad7f1a841::t_d4c7549395972b 14,111,173
+turbopack/crates/turbopack-nodejs/src/chunking_context.rs
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 15,770-771
+  s_c43c7ad08e4eba::t_1985c55ba1c3df 744,763,767,810,820,822
+turbopack/crates/turbopack-ecmascript/src/manifest/chunk_asset.rs
+  s_c43c7ad08e4eba::t_15d9945e28876e 8,12,17,39,53,81-82,89,201,284,296-302
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 55-60,83-85,97-104,191-193
+  s_c43c7ad08e4eba::t_7b2e49bcf3d0a4 61-70,73,303
+  s_c43c7ad08e4eba::t_c38841db253973 86
+  s_c43c7ad08e4eba::t_b64dc632774bf2 54,304
+turbopack/crates/turbopack-core/src/module_graph/mod.rs
+  s_c43c7ad08e4eba::t_fd7de0d038e657 5595-5599
+  s_c43c7ad08e4eba::t_2dae5f6fb3f8f8 4827-4828,4830-4831,4861,4934-5038,5572-5573
+  s_c43c7ad08e4eba::t_0f8bb81517f944 2574,4607,4829,5719-5721,5723
+turbopack/crates/turbopack/src/module_options/module_options_context.rs
+  s_c43c7ad08e4eba::t_e3cac61ae6727a 306
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 305
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/single_entry_chunk.rs
+  s_c43c7ad08e4eba::t_6dbd5d7543d19e 76
+turbopack/crates/turbopack-core/src/module_graph/chunk_group_info.rs
+  s_c43c7ad08e4eba::t_fd7de0d038e657 9,63-66,88-94,115-122,228-232,682-689,798-801,843-846,941,984,1001-1012,1016-1024,1027,1030-1032,1034-1036,1040-1043,1045-1051,1233-1235,1237-1238,1242-1244,1250-1256,1264-1266,1271-1273,1318-1320,1336-1344,1357-1358,1460-1464,1592,1636-1641,1675-1677,1679,1755-1761,1857-1859
+  s_c43c7ad08e4eba::t_455747fd6bde3d 425-427,615,847-852,932,943-969,992-993,997-999,1015,1028,1037,1044,1052,1198-1199,1236,1257-1260,1459,1674,1790-1793,1796
+  s_c43c7ad08e4eba::t_89ec0d8489869a 20,29-37,62,235,268,324,439,444,612-614,616-617,665,716,733,973,1070,1078,1082,1109,1225-1226,1366,1374,1381-1383,1455-1458,1465-1469,1593,1642-1643,1725,1729,1752,1754
+  s_29527ad7f1a841::t_75c95365e2d4de 272-273,328-332,404-406,410,414-415,417-419,422-424,428-438,933-940,942,970-972,974-983,985-991,994-996,1000,1013-1014,1025-1026,1029,1033,1038-1039,1053-1069,1071-1077,1079-1081,1083-1086,1239-1241,1245-1249,1359-1362,1569-1591,1594,1612,1678,1786-1789,1799
+turbopack/crates/turbopack-ecmascript/src/async_chunk/module.rs
+  s_c43c7ad08e4eba::t_31849a4226d927 89
+  s_c43c7ad08e4eba::t_60f18764904885 15,20,35,47,51,62,72,136
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 10-11,58-61,73-79,86-88
+crates/next-api/src/module_graph.rs
+  s_c43c7ad08e4eba::t_fb64e8262c16b5 281-284
+turbopack/crates/turbopack/src/global_module_ids.rs
+  s_c43c7ad08e4eba::t_2d77efba2dfbbb 14,36-41,44
+turbopack/crates/turbopack-browser/src/ecmascript/chunk.rs
+  s_c43c7ad08e4eba::t_6dbd5d7543d19e 26,36,41,65,175-180
+turbopack/crates/turbopack-ecmascript/src/references/mod.rs
+  s_c43c7ad08e4eba::t_ba5d3bab846063 2018,2038,2107,2548
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 582,948,2019,2039,2092-2096,2549
+turbopack/crates/turbopack-ecmascript/src/references/esm/dynamic.rs
+  s_c43c7ad08e4eba::t_963207cdc6637b 199
+  s_c43c7ad08e4eba::t_ba5d3bab846063 8,11,49,63,76-85,87-93,102,139-141,143
+  s_7187184d90f7a6::t_ada17e06cdcd53 86,142
+crates/next-api/src/dynamic_imports.rs
+  s_c43c7ad08e4eba::t_305c3b5863b736 113
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 255-262
+crates/next-core/src/next_app/app_client_references_chunks.rs
+  s_c43c7ad08e4eba::t_b81a8b8966f3d8 97-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "99c78dc40de48512bc372d0840bb209a741d22f0",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_7187184d90f7a6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22fbe-a349-7821-bf46-64b65a5ab603",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_c43c7ad08e4eba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f82-f3a2-7b52-a811-df1366caea5c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

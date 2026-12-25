@@ -1,0 +1,51 @@
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/runtime.rs
+  s_876d054abaec02::t_76ca4c565fc54b 11,15-16,18-19,23-26,28-42,55,64,69,108
+  s_876d054abaec02::t_8cc45be82608e7 17,27
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared-node/external-import.ts
+  s_876d054abaec02::t_76ca4c565fc54b 1-2,7-25
+  s_876d054abaec02::t_7908d5f369811e 3-6
+turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs
+  s_876d054abaec02::t_76ca4c565fc54b 35-43,47,56,63,301-312
+turbopack/crates/turbopack-core/src/environment.rs
+  s_876d054abaec02::t_285086c4fdfa54 112-126,128-130
+  s_876d054abaec02::t_f1be8a26f82d1a 127
+turbopack/crates/turbopack-ecmascript/src/references/external_module.rs
+  s_876d054abaec02::t_76ca4c565fc54b 111-114,161,528,535
+  s_876d054abaec02::t_285086c4fdfa54 16,551,554-565,568-569,571-577,579
+  s_876d054abaec02::t_31e27d6e8b1c42 566-567,570
+turbopack/crates/turbopack-browser/src/chunking_context.rs
+  s_876d054abaec02::t_285086c4fdfa54 1962
+  s_876d054abaec02::t_76ca4c565fc54b 48,53-54,611-612,615-621,625
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/chunk.rs
+  s_876d054abaec02::t_76ca4c565fc54b 32,37,362-366,368,386
+turbopack/crates/turbopack-ecmascript-runtime/src/lib.rs
+  s_876d054abaec02::t_76ca4c565fc54b 12-13
+turbopack/crates/turbopack-ecmascript-runtime/src/nodejs_runtime.rs
+  s_876d054abaec02::t_76ca4c565fc54b 24-25,41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "520e18801c0563480c07832af0bbedd49b03eb25",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_285086c4fdfa54": 2,
+    "t_626d613095c973": 2,
+    "t_76ca4c565fc54b": 2,
+    "t_7908d5f369811e": 2,
+    "t_9b1fdfe6ccdd3e": 2,
+    "t_a0bf26e3537d4e": 2,
+    "t_bc96159a2fedf0": 2,
+    "t_f2a49303a45150": 2
+  }
+}

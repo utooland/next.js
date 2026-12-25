@@ -1,0 +1,42 @@
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_7fd6ebb35163fb::t_b2344520636bc3 577-590,602-603,605-608
+  s_7fd6ebb35163fb::t_64740edd6786e4 390
+  s_7fd6ebb35163fb::t_48eda725032ab0 391-393
+turbopack/crates/turbopack-core/src/chunk/chunking/production.rs
+  s_7fd6ebb35163fb::t_3402ce8d7d0640 97,178,181-182,195-199,228,272,289,301,304
+test/unit/turbopack-shared-chunk-hmr.test.ts
+  s_7fd6ebb35163fb::t_b2344520636bc3 78-79,83-84,216-219
+  s_7fd6ebb35163fb::t_0b792fa588eed5 199-201,203-204,207,211
+  s_7fd6ebb35163fb::t_04f9dae9d2b24c 76-77,80
+  s_7fd6ebb35163fb::t_6703aec0354ac9 196-198,202,205-206,208,210,212-215
+  s_7fd6ebb35163fb::t_e56dd9a82426bc 81,86
+  s_7fd6ebb35163fb::t_59657044a325e4 220-230
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-utils.ts
+  s_7fd6ebb35163fb::t_12f6b24ec919c7 815,820,863
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0ba1623245fd96ae39ad9fd7db1d729252604ce5",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_04f9dae9d2b24c": 6,
+    "t_0b792fa588eed5": 6,
+    "t_3402ce8d7d0640": 28,
+    "t_48eda725032ab0": 28,
+    "t_64740edd6786e4": 28,
+    "t_6703aec0354ac9": 6,
+    "t_b2344520636bc3": 28,
+    "t_e56dd9a82426bc": 6
+  }
+}

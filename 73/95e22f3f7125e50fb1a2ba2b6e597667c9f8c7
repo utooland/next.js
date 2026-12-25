@@ -1,0 +1,19 @@
+turbopack/crates/turbopack-ecmascript/src/references/worker.rs
+  s_876d054abaec02::t_b1cd4666bda463 252-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7395e22f3f7125e50fb1a2ba2b6e597667c9f8c7",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}

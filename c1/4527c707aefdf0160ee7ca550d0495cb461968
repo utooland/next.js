@@ -1,0 +1,18 @@
+turbopack/crates/turbo-tasks-backend/src/backend/mod.rs
+  h_68573d66d8a64f 2176-2178,2180-2189,2195
+turbopack/crates/turbo-tasks-backend/tests/invalidate_tasks.rs
+  h_68573d66d8a64f 8,13,66-135
+turbopack/crates/turbo-tasks/src/manager.rs
+  h_68573d66d8a64f 1832-1840
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c14527c707aefdf0160ee7ca550d0495cb461968",
+  "prompts": {},
+  "humans": {
+    "h_68573d66d8a64f": {
+      "author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}

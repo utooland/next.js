@@ -1,0 +1,37 @@
+turbopack/crates/turbo-tasks-backend/src/wasm_backing_storage.rs
+  s_f231087842e829::t_c1b0a006b3ba04 41-53,521,585,587-588
+  s_f231087842e829::t_d26bad4cfb3051 527-528,533-554
+  s_f231087842e829::t_6febd0bf97e6f4 529-532
+  s_f231087842e829::t_a3bdefe09cd802 112-118,156,158-160
+  s_f231087842e829::t_286a348203bbea 520
+  s_f231087842e829::t_4f6e7e3eea1b0a 526
+turbopack/crates/turbo-tasks-backend/src/backend/mod.rs
+  s_f231087842e829::t_a3bdefe09cd802 452,455-463
+  s_f231087842e829::t_1f1d63e921de40 4728,4731
+  s_f231087842e829::t_18f45b296dfa81 4615-4649
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "270243a1afa3870f404240b4238a7a7a5fa780b8",
+  "prompts": {},
+  "sessions": {
+    "s_f231087842e829": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a676-6ff5-70f3-9c29-fcca88531641",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_18f45b296dfa81": 22,
+    "t_1f1d63e921de40": 22,
+    "t_286a348203bbea": 22,
+    "t_6febd0bf97e6f4": 22,
+    "t_a3bdefe09cd802": 22,
+    "t_c1b0a006b3ba04": 22,
+    "t_d26bad4cfb3051": 22
+  }
+}

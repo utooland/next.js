@@ -1,0 +1,71 @@
+turbopack/crates/turbopack-ecmascript/src/chunk/factory_group.rs
+  s_7fd6ebb35163fb::t_d13e5ddc38ef25 293
+turbopack/crates/turbopack-ecmascript/src/hmr/update.rs
+  s_7fd6ebb35163fb::t_d13e5ddc38ef25 281-284,286
+  s_7fd6ebb35163fb::t_8dd75164e6d319 304-305,309-311
+  s_7fd6ebb35163fb::t_c406b2c018531b 250,254,273-280,285,287-292,296-303,306-308,312-316
+  s_7fd6ebb35163fb::t_9d760f382f345f 317-318
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_7fd6ebb35163fb::t_5d78201a866051 352-355,381,387,393-394,402-406
+  s_7fd6ebb35163fb::t_feee9a585f953d 379-380,382-386,388-392
+turbopack/crates/turbopack-ecmascript/src/chunk/content_entry.rs
+  s_7fd6ebb35163fb::t_8dd75164e6d319 3-5
+  s_7fd6ebb35163fb::t_93b8115370626a 11-16,30,43-46
+turbopack/crates/turbopack-ecmascript/src/chunk_list/merged_update.rs
+  s_7fd6ebb35163fb::t_93b8115370626a 94-96,121
+test/unit/turbopack-shared-chunk-hmr.test.ts
+  s_7fd6ebb35163fb::t_3090cb440fd23f 90-93,163-164,170,172-173,183-186
+  s_7fd6ebb35163fb::t_e44977d720ed2c 50,85,87,201-217
+  s_7fd6ebb35163fb::t_c7a98d1dbc3a2a 28,31,38-39,52-59,79,83-84,86,88-89,94-95,102,161-162,165-169,171,174-182,187-200,218
+  s_7fd6ebb35163fb::t_b2593b42055d6c 26,44-47,60-67,73,76-78,80,99,108-124,126-129,134-160
+  s_7fd6ebb35163fb::t_4413edbdda09a2 125,130-133
+  s_7fd6ebb35163fb::t_a35c4767d45a79 48-49
+  s_7fd6ebb35163fb::t_1fca7fc64beedf 51
+  s_7fd6ebb35163fb::t_55e2d87e1f5b23 219
+turbopack/crates/turbopack-ecmascript/src/hmr/version.rs
+  s_7fd6ebb35163fb::t_93b8115370626a 9,26-27,42,46-51,61
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/dev-protocol.d.ts
+  s_7fd6ebb35163fb::t_feee9a585f953d 92-93
+turbopack/crates/turbopack-ecmascript/src/async_chunk/module.rs
+  s_7fd6ebb35163fb::t_d13e5ddc38ef25 30-31,37,322-323,326-329,332-338,340
+  s_7fd6ebb35163fb::t_11023d3cab0d8f 339
+turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-utils.ts
+  s_7fd6ebb35163fb::t_5d78201a866051 815,820,864-865
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/dev/hmr-client/hmr-client.ts
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 100
+  s_7fd6ebb35163fb::t_feee9a585f953d 316-320,323,325-328
+  s_7fd6ebb35163fb::t_8b584f120c01fc 321-322,324
+turbopack/crates/turbopack-ecmascript/src/chunk/code_module_ids_and_paths.rs
+  s_7fd6ebb35163fb::t_d13e5ddc38ef25 100-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a37510af07ecc06fbdee616415ae68ddc92366eb",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_1c94d7fc21c574": 18,
+    "t_3090cb440fd23f": 5,
+    "t_4413edbdda09a2": 5,
+    "t_5d78201a866051": 18,
+    "t_8b584f120c01fc": 18,
+    "t_8dd75164e6d319": 4,
+    "t_93b8115370626a": 4,
+    "t_b2593b42055d6c": 5,
+    "t_c406b2c018531b": 4,
+    "t_c7a98d1dbc3a2a": 5,
+    "t_d13e5ddc38ef25": 4,
+    "t_e44977d720ed2c": 5,
+    "t_feee9a585f953d": 18
+  }
+}
