@@ -38,6 +38,19 @@ impl std::fmt::Display for CommitStats {
     }
 }
 
+/// A captured snapshot was rejected. Its tasks must stay resident because the store
+/// may still contain their previous values.
+#[derive(Debug)]
+pub(crate) struct SnapshotInvalidated;
+
+impl std::fmt::Display for SnapshotInvalidated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cannot commit a snapshot to an invalidated WASM store")
+    }
+}
+
+impl std::error::Error for SnapshotInvalidated {}
+
 #[derive(bincode::Encode, bincode::Decode)]
 struct WasmSnapshotState {
     next_free_task_id: u32,
@@ -96,6 +109,13 @@ impl WasmSnapshotStore {
         self.invalidation_reason.lock().clone()
     }
 
+    fn ensure_valid_for_save(&self) -> Result<()> {
+        if self.invalidation_reason.lock().is_some() {
+            return Err(SnapshotInvalidated.into());
+        }
+        Ok(())
+    }
+
     fn has_unexported_changes(&self) -> bool {
         self.dirty_since_export.load(Ordering::Acquire)
     }
@@ -133,14 +153,11 @@ impl WasmSnapshotStore {
     where
         I: IntoIterator<Item = SnapshotItem> + Send + Sync,
     {
-        if self.invalidation_reason().is_some() {
-            return Ok(SnapshotMeta::default());
-        }
-
+        self.ensure_valid_for_save()?;
         let mut state = self.state.write();
-        if self.invalidation_reason().is_some() {
-            return Ok(SnapshotMeta::default());
-        }
+        // A reader may have invalidated the store while we waited for the write lock.
+        self.ensure_valid_for_save()?;
+
         let mut data_items = 0usize;
         let mut meta_items = 0usize;
         let mut task_cache_items = 0usize;
@@ -500,12 +517,39 @@ mod tests {
         assert_eq!(store.invalidation_reason().as_deref(), Some("FIRST"));
         assert!(store.export_bytes().unwrap().is_none());
 
-        let meta = store
-            .save_snapshot(None, vec![vec![make_put(5, [2u8; 8], vec![1], vec![2])]])
-            .unwrap();
-        assert_eq!(meta.data_items, 0);
+        let result = store.save_snapshot(None, vec![vec![make_put(5, [2u8; 8], vec![1], vec![2])]]);
+        assert!(result.unwrap_err().is::<SnapshotInvalidated>());
         assert!(!store.has_unexported_changes());
         assert!(store.state.read().task_data.is_empty());
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn invalidation_while_waiting_for_write_lock_rejects_snapshot() {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let store = WasmSnapshotStore::new(WasmSnapshotState::default());
+        thread::scope(|scope| {
+            // A reader can discover corrupt data after the writer's first check.
+            let reader = store.state.read();
+            let writer = scope.spawn(|| {
+                store.save_snapshot(None, vec![vec![make_put(5, [2; 8], vec![1], vec![2])]])
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !store.state.is_locked_exclusive() {
+                assert!(Instant::now() < deadline, "writer never requested the lock");
+                thread::yield_now();
+            }
+            store.invalidate("UNREADABLE");
+            drop(reader);
+            let err = writer.join().unwrap().unwrap_err();
+            assert!(err.is::<SnapshotInvalidated>());
+        });
+        assert!(store.state.read().task_data.is_empty());
+        assert!(!store.has_unexported_changes());
     }
 
     #[test]
@@ -538,10 +582,10 @@ mod tests {
             Some(crate::database::db_invalidation::invalidation_reasons::UNREADABLE)
         );
         assert!(store.export_bytes().unwrap().is_none());
-        let meta = store
+        let err = store
             .save_snapshot(None, vec![vec![make_put(9, [3u8; 8], vec![1], vec![2])]])
-            .unwrap();
-        assert_eq!(meta.data_items, 0);
+            .unwrap_err();
+        assert!(err.is::<SnapshotInvalidated>());
         assert!(!store.has_unexported_changes());
     }
 
