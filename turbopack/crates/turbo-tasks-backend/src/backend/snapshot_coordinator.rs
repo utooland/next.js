@@ -17,15 +17,19 @@
 //!   caller, and [`try_begin_snapshot`](SnapshotCoordinator::try_begin_snapshot) doesn't wait at
 //!   all, for callers that can retry later.
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use std::time::Instant;
 use std::{
     marker::PhantomData,
     sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crossbeam_utils::CachePadded;
 use parking_lot::{Condvar, Mutex, MutexGuard};
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use tokio::time::Instant;
 use tracing::info_span;
 use turbo_tasks::parallel::available_parallelism;
 
@@ -271,7 +275,37 @@ impl SnapshotCoordinator {
                     // running bit can take it and go on. Wake up at `next_report` at the latest
                     // so a long wait gets reported.
                     let sleep = poll_interval.min(next_report.saturating_duration_since(now));
+                    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
                     MutexGuard::unlocked(&mut state, || thread::sleep(sleep));
+                    #[cfg(all(
+                        target_family = "wasm",
+                        target_os = "unknown",
+                        target_feature = "atomics"
+                    ))]
+                    MutexGuard::unlocked(&mut state, || {
+                        // Browser pthread workers support `memory.atomic.wait32`; wait on a
+                        // private zeroed word to sleep without burning 100% CPU in a spin loop.
+                        let wait_word = core::sync::atomic::AtomicI32::new(0);
+                        let timeout_ns = sleep.as_nanos().min(i64::MAX as u128) as i64;
+                        unsafe {
+                            let _ = core::arch::wasm32::memory_atomic_wait32(
+                                wait_word.as_ptr(),
+                                0,
+                                timeout_ns,
+                            );
+                        }
+                    });
+                    #[cfg(all(
+                        target_family = "wasm",
+                        target_os = "unknown",
+                        not(target_feature = "atomics")
+                    ))]
+                    {
+                        // `SnapshotReason::waits_for_operations` returns `false` on non-atomic wasm
+                        // so snapshots take `try_begin_snapshot` instead of looping here.
+                        let _ = sleep;
+                        MutexGuard::unlocked(&mut state, std::hint::spin_loop);
+                    }
                     // A single scan rarely finds zero when every thread keeps an operation open,
                     // so give in-flight operations a moment to finish. Admission is closed for
                     // at most 1/20 of the time we wait.

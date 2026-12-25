@@ -1,3 +1,4 @@
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::fmt::Display;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::{
@@ -9,14 +10,15 @@ use std::{
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use anyhow::Context;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use anyhow::Result;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use smallvec::SmallVec;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_bincode::{new_turbo_bincode_decoder, turbo_bincode_decode, turbo_bincode_encode};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_persistence::{CacheFileUnreadable, CommitStats};
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-pub(crate) struct CommitStats;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_tasks::{DynTaskInputs, RawVc, TaskId, macro_helpers::NativeFunction};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_tasks::{
@@ -25,6 +27,10 @@ use turbo_tasks::{
     parallel,
 };
 
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub(crate) use crate::wasm_backing_storage::CommitStats;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub use crate::wasm_backing_storage::TurboBackingStorage;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use crate::{
     GitVersionInfo,
@@ -38,17 +44,11 @@ use crate::{
     },
     db_invalidation::invalidation_reasons,
 };
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use crate::{
     backend::{SpecificTaskDataCategory, TtlCounter, storage_schema::TaskStorage},
     backing_storage::{SnapshotItem, SnapshotMeta},
 };
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-impl std::fmt::Display for CommitStats {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("wasm no-op compaction")
-    }
-}
 
 /// The fixed keys in the [`KeySpace::Infra`] keyspace.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -183,9 +183,6 @@ pub struct TurboBackingStorage {
     // wrapped so that `register_panic_hook` can hold a weak reference to `inner`.
     inner: Arc<TurboBackingStorageInner>,
 }
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-pub struct TurboBackingStorage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl TurboBackingStorage {
@@ -606,82 +603,6 @@ impl TurboBackingStorage {
 
     pub(crate) fn has_unrecoverable_write_error(&self) -> bool {
         self.inner.database.has_unrecoverable_write_error()
-    }
-}
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-impl TurboBackingStorage {
-    /// Panics with the original error. Browser storage has no disk cache to diagnose.
-    #[cold]
-    #[track_caller]
-    pub(crate) fn panic_on_read_error(&self, description: impl Display, error: anyhow::Error) -> ! {
-        panic!("{description}: {error:?}");
-    }
-
-    pub(crate) fn new_in_memory() -> Self {
-        Self
-    }
-
-    pub(crate) fn invalidate(&self, _reason_code: &str) -> Result<()> {
-        Ok(())
-    }
-
-    pub(crate) fn next_free_task_id(&self) -> Result<TaskId> {
-        Ok(TaskId::MIN)
-    }
-
-    pub(crate) fn roots(&self) -> Result<Vec<(TaskId, TtlCounter)>> {
-        Ok(Vec::new())
-    }
-
-    pub(crate) fn save_snapshot<I>(
-        &self,
-        _roots: Option<Vec<(TaskId, TtlCounter)>>,
-        _snapshots: Vec<I>,
-    ) -> Result<SnapshotMeta>
-    where
-        I: IntoIterator<Item = SnapshotItem> + Send + Sync,
-    {
-        Ok(SnapshotMeta::default())
-    }
-
-    pub(crate) fn lookup_task_candidates(
-        &self,
-        _native_fn: &'static NativeFunction,
-        _this: Option<RawVc>,
-        _arg: &dyn DynTaskInputs,
-    ) -> Result<SmallVec<[TaskId; 1]>> {
-        Ok(SmallVec::new())
-    }
-
-    pub(crate) fn lookup_data(
-        &self,
-        _task_id: TaskId,
-        _category: SpecificTaskDataCategory,
-    ) -> Result<Option<TaskStorage>> {
-        Ok(None)
-    }
-
-    pub(crate) fn batch_lookup_data(
-        &self,
-        task_ids: &[TaskId],
-        _category: SpecificTaskDataCategory,
-        on_result: impl Fn(usize, Option<TaskStorage>) -> Result<()> + Sync,
-    ) -> Result<()> {
-        for index in 0..task_ids.len() {
-            on_result(index, None)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn compact(&self) -> Result<Option<CommitStats>> {
-        Ok(None)
-    }
-
-    pub(crate) fn shutdown(&self) {}
-
-    pub(crate) fn has_unrecoverable_write_error(&self) -> bool {
-        false
     }
 }
 

@@ -762,7 +762,7 @@ impl DiskWatcher {
     pub(crate) async fn start_watching<FsApi: DiskFileSystemWatcherApi>(
         fs: Arc<FsApi>,
     ) -> Result<()> {
-        use crate::wasm_fs_offload;
+        use crate::{invalidation::WatchStart, wasm_fs_offload};
 
         let watcher = fs.watcher();
         let state_guard = watcher.state.write().await;
@@ -785,6 +785,9 @@ impl DiskWatcher {
                 let Some(event) = callback_fs
                     .watcher()
                     .filter_event(event, callback_fs.root_path())
+                    .and_then(|event| {
+                        filter_event_paths(event, |path| callback_fs.is_sys_path_denied(path))
+                    })
                 else {
                     return;
                 };
@@ -831,6 +834,18 @@ impl DiskWatcher {
                 );
             })
             .await?;
+
+        // Invalidate reads/writes that occurred before the watcher became active so we do not
+        // miss filesystem events in the startup window.
+        if report_invalidation_reason {
+            let name = fs.name().clone();
+            fs.invalidate_all_with_reason(|path| WatchStart {
+                name: name.clone(),
+                path: RcStr::from(path.to_string_lossy()),
+            });
+        } else {
+            fs.invalidate_all();
+        }
 
         match state_guard {
             StateWriteGuard::Recursive(mut recursive) => {

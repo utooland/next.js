@@ -303,7 +303,7 @@ pub(crate) struct DiskFileSystemInner {
     pub(crate) watcher: DiskWatcher,
     /// Root paths that we do not allow access to from this filesystem.
     /// Useful for things like output directories to prevent accidental ouroboros situations.
-    denied_paths: Vec<RcStr>,
+    pub(crate) denied_paths: Vec<RcStr>,
     /// Used by invalidators when called from a non-turbo-tasks thread, specifically in the fs
     /// watcher.
     #[turbo_tasks(debug_ignore, unsafe_ignore)]

@@ -732,6 +732,43 @@ impl Storage {
     /// - `No`: skip
     ///
     /// Must be called when NOT in snapshot mode (i.e., after `end_snapshot()`).
+    /// Reclaims task entries that GC marked deleted and whose tombstone is either committed or
+    /// never needed to be persisted, without evicting any live task data.
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    pub fn reclaim_deleted_after_snapshot(&self) -> usize {
+        debug_assert!(
+            !self.snapshot_mode(),
+            "reclaim_deleted_after_snapshot must not be called during snapshot mode"
+        );
+
+        let counts: Vec<usize> = parallel::map_collect(self.map.shards(), |shard| {
+            let mut shard = shard.write();
+            let before = shard.len();
+            shard.retain(|(_task_id, task)| {
+                !(task.flags.deleted() && (task.flags.new_task() || !task.flags.any_modified()))
+            });
+            let removed = before - shard.len();
+            let len = shard.len();
+            if removed > 0 && shard.capacity() > len * 2 {
+                shard.shrink_to(len, |(k, _v)| self.map.hasher().hash_one(k));
+            }
+            removed
+        });
+
+        counts.into_iter().sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len_for_testing(&self) -> usize {
+        self.map.shards().iter().map(|s| s.read().len()).sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_task_shard_read_lock<R>(&self, task_id: TaskId, f: impl FnOnce() -> R) -> R {
+        let _guard = self.map.shards()[self.map.determine_map(&task_id)].read();
+        f()
+    }
+
     pub fn evict_after_snapshot(&self, parent_span: Option<Id>) -> EvictionCounts {
         let span = tracing::trace_span!(
             parent: parent_span,

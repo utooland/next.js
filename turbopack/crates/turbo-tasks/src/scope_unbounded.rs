@@ -234,7 +234,14 @@ impl<T: Send + 'static, R> ScopeInner<'_, T, R> {
     fn drain_loop(&self, is_worker: bool) {
         let mut acc: Option<R> = None;
         while let Some(item) = if is_worker {
-            self.work_queue.recv_timeout(WORKER_IDLE_TIMEOUT).ok()
+            #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+            {
+                self.work_queue.recv_timeout(WORKER_IDLE_TIMEOUT).ok()
+            }
+            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+            {
+                self.work_queue.try_recv().ok()
+            }
         } else {
             self.work_queue.recv().ok()
         } {
