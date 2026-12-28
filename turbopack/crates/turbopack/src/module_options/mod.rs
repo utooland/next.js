@@ -991,6 +991,7 @@ impl ModuleOptions {
                         environment,
                         lightningcss_features,
                         module_css_debuggable_idents,
+                        css_modules_pattern: None,
                     })],
                 ),
                 ModuleRule::new(
@@ -1124,6 +1125,7 @@ impl ModuleOptions {
                         environment,
                         lightningcss_features,
                         module_css_debuggable_idents,
+                        css_modules_pattern: None,
                     })],
                 ),
                 ModuleRule::new_all(

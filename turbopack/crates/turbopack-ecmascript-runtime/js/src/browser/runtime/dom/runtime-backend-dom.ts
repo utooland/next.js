@@ -43,15 +43,18 @@ function matchesChunkUrl(
 }
 
 // Dynamic loads and HMR only search <head> to keep the lookup cost independent
-// of page size. Initial CSS can also be present in <body>, so it passes document.
+// of page size. Initial scripts and stylesheets can also appear in <body>.
 // Compare attribute values directly to avoid interpolating URLs into selectors.
 
 /**
- * Returns all `<script>` elements in `<head>` whose `src` refers to `url`.
+ * Returns all `<script>` elements in the search root whose `src` refers to `url`.
  */
-function findChunkScripts(url: string): HTMLScriptElement[] {
+function findChunkScripts(
+  url: string,
+  root: Document | HTMLHeadElement = document.head
+): HTMLScriptElement[] {
   const decodedUrl = decodeURI(url)
-  const scripts = document.head.getElementsByTagName('script')
+  const scripts = root.getElementsByTagName('script')
   const result: HTMLScriptElement[] = []
   for (let i = 0; i < scripts.length; i++) {
     const script = scripts[i]
@@ -340,10 +343,14 @@ const chunkResolvers: Map<ChunkUrl, ChunkResolver> = new Map()
       return promise
     }
 
-    // Workers ignore CSS. The normal loader reuses existing DOM tags, inserts
-    // missing entry assets and retries failed requests in their original order.
-    if (sourceType === SourceType.Runtime && typeof importScripts === 'function') {
-      if (isCss(chunkUrl)) markChunkRegistered(resolver)
+    // A worker may start with just the runtime script. Import any missing JS
+    // dependencies through the normal loader. Only CSS can be skipped.
+    if (
+      sourceType === SourceType.Runtime &&
+      typeof importScripts === 'function' &&
+      isCss(chunkUrl)
+    ) {
+      markChunkRegistered(resolver)
       return promise
     }
 
@@ -386,8 +393,9 @@ const chunkResolvers: Map<ChunkUrl, ChunkResolver> = new Map()
         )
       }
     } else if (typeof document !== 'undefined') {
+      const root = sourceType === SourceType.Runtime ? document : document.head
       if (isCss(chunkUrl)) {
-        const previousLinks = findChunkStylesheets(chunkUrl)
+        const previousLinks = findChunkStylesheets(chunkUrl, root)
         if (previousLinks.length > 0) {
           // CSS chunks do not register themselves, and as such must be marked as
           // loaded instantly.
@@ -418,7 +426,7 @@ const chunkResolvers: Map<ChunkUrl, ChunkResolver> = new Map()
           document.head.appendChild(createLink())
         }
       } else if (isJs(chunkUrl)) {
-        const previousScripts = findChunkScripts(chunkUrl)
+        const previousScripts = findChunkScripts(chunkUrl, root)
         if (previousScripts.length > 0) {
           for (const script of previousScripts) {
             if (SUPPORT_MODULE_FEDERATION) {

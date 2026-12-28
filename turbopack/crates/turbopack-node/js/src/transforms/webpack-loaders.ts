@@ -1,3 +1,7 @@
+declare const __turbopack_external_require__: {
+  resolve: (name: string) => string
+}
+
 import type { Channel as Ipc } from '../types'
 import { dirname, resolve as pathResolve } from 'path'
 import {
@@ -257,9 +261,24 @@ const transform = (
     const resolvedLoaders = loaders.map((config) => {
       const { loader, options } =
         typeof config === 'string' ? { loader: config, options: {} } : config
-      const resolvedPath = nodeRequire.resolve(loader, {
-        paths: loaderLookupPaths,
-      })
+      let resolvedPath: string
+      try {
+        resolvedPath = nodeRequire.resolve(loader, { paths: loaderLookupPaths })
+      } catch (error) {
+        const cause = error as NodeJS.ErrnoException
+        if (
+          cause.code !== 'MODULE_NOT_FOUND' ||
+          cause.path ||
+          loader.startsWith('#') ||
+          loader.startsWith('.') ||
+          path.isAbsolute(loader)
+        ) {
+          throw error
+        }
+        // pnpm can install peer loaders next to Pack, outside the project's
+        // lookup paths. Only fall back to the runtime for package requests.
+        resolvedPath = __turbopack_external_require__.resolve(loader)
+      }
       loaderResolutions.push([
         loaderLookupRelativePaths,
         loader,

@@ -27,7 +27,7 @@ use turbopack_ecmascript::{
     emit_options::EcmascriptEmitOptions,
     minify::minify,
     utils::StringifyJs,
-    worker_chunk::{WorkerType, module::WorkerLoaderModule},
+    worker_chunk::module::manifest_workers,
 };
 use turbopack_ecmascript_runtime::{ExternalRuntime, RuntimeType, browser_runtime_options};
 
@@ -201,29 +201,19 @@ impl EcmascriptBrowserEvaluateChunk {
             .collect();
 
         let mut worker_chunks_data = if this.include_worker_manifest {
-            this.module_graph
-                .await?
-                .iter_reachable_modules()?
-                .filter_map(ResolvedVc::try_downcast_type::<WorkerLoaderModule>)
+            let graph = this.module_graph.await?;
+            manifest_workers(&graph, graph.all_chunk_group_entry_modules())?
+                .into_iter()
                 .map(async |worker_loader| {
-                    if matches!(
-                        worker_loader.await?.worker_type,
-                        WorkerType::NodeWorkerThread
-                    ) {
-                        return Ok(None);
-                    }
                     let chunking_context = Vc::upcast(*this.chunking_context);
                     let id = worker_loader.chunk_item_id(chunking_context).await?;
                     let chunks_data = worker_loader
                         .chunks_data(chunking_context, *this.module_graph)
                         .await?;
-                    Ok(Some((id, chunks_data.iter().try_join().await?)))
+                    Ok((id, chunks_data.iter().try_join().await?))
                 })
                 .try_join()
                 .await?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };

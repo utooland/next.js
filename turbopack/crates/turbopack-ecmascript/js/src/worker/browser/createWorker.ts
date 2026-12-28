@@ -53,7 +53,7 @@ function createWorker(
   WorkerConstructor: WorkerConstructor,
   entrypoint: string,
   moduleChunks: WorkerChunkData[],
-  workerIds: WorkerId[],
+  workerIds: WorkerId[] | undefined,
   workerOptions?: object
 ): Worker {
   const isSharedWorker = WorkerConstructor.name === 'SharedWorker'
@@ -96,7 +96,7 @@ function createWorker(
   // the parent had loaded, and all of those are forwarded again by this list.
   // They travel in their own params slot — first, since they load first.
   const preloadChunkPaths = (
-    !isSharedWorker && typeof importScripts !== 'undefined'
+    !workerIds && !isSharedWorker && typeof importScripts !== 'undefined'
       ? __turbopack_get_loaded_js_chunk_paths__()
       : []
   ).filter((chunkPath) => !workerChunkSet.has(chunkPath))
@@ -121,7 +121,7 @@ function createWorker(
   }
   // Forward only reachable nested workers. Unrelated worker changes must not
   // change this URL and split a SharedWorker's shared instance.
-  if (workerIds.length > 0) {
+  if (workerIds && workerIds.length > 0) {
     params.push(workerIds.map((id) => [id, getWorkerChunks(id)]))
   }
 
@@ -159,7 +159,7 @@ function getWorkerChunks(workerId: WorkerId): WorkerChunkData[] {
 export default function generateCreateWorker(
   entrypoint: string,
   workerIdOrChunks: WorkerId | WorkerChunkData[],
-  workerIds: WorkerId[] = []
+  workerIds?: WorkerId[]
 ) {
   return (
     WorkerConstructor: { new (url: URL, options?: object): Worker },

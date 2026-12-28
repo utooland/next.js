@@ -1540,6 +1540,14 @@ impl EsmExports {
                                     }
                                 }
                             }
+                            ReferencedAssetIdent::Module { .. }
+                                if !*mutable
+                                    && can_value_bind
+                                    && !hot_local
+                                    && !export_usage_info.is_circuit_breaker =>
+                            {
+                                ExportBinding::Value(read_expr)
+                            }
                             ReferencedAssetIdent::Module { .. } => {
                                 // Otherwise we need to bind as a getter to preserve the 'liveness'
                                 // of the other modules bindings.

@@ -109,7 +109,7 @@ pub fn worker_created(worker_id: u32) {
 // Allow dead_code for test builds where napi exports are not entry points
 #[allow(dead_code)]
 #[napi]
-fn worker_creation_failed(worker_id: u32, reason: String) -> bool {
+pub fn worker_creation_failed(worker_id: u32, reason: String) -> bool {
     WORKER_POOL_OPERATION.worker_channels.creation_failed(
         &PENDING_CREATIONS,
         WorkerId(worker_id),
@@ -123,7 +123,7 @@ fn worker_creation_failed(worker_id: u32, reason: String) -> bool {
 // Allow dead_code for test builds where napi exports are not entry points
 #[allow(dead_code)]
 #[napi]
-fn worker_exited(worker_id: u32) {
+pub fn worker_exited(worker_id: u32) {
     WORKER_POOL_OPERATION
         .worker_channels
         .worker_exited(WorkerId(worker_id));

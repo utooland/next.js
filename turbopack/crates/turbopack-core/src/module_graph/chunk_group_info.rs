@@ -340,6 +340,14 @@ async fn chunk_group_ident(
     let (kind, modules, merge_tag): (RcStr, &[ChunkGroupEntryModule], Option<&RcStr>) = match key {
         ChunkGroupKey::Entry(entries) => (rcstr!("entry"), entries, None),
         ChunkGroupKey::Async(module) => (rcstr!("async"), std::slice::from_ref(module), None),
+        ChunkGroupKey::NamedAsync {
+            group,
+            isolated_root,
+        } => (
+            format!("named async {:?}", group.layer).into(),
+            isolated_root.as_slice(),
+            Some(&group.name),
+        ),
         ChunkGroupKey::Isolated(module) => (rcstr!("isolated"), std::slice::from_ref(module), None),
         ChunkGroupKey::IsolatedMerged { merge_tag, .. } => {
             (rcstr!("isolated merged"), &[], Some(merge_tag))
@@ -354,7 +362,7 @@ async fn chunk_group_ident(
         }
         ChunkGroupKey::Worker(module) => (rcstr!("worker"), std::slice::from_ref(module), None),
     };
-    if modules.is_empty() && parent.is_none() {
+    if modules.is_empty() && parent.is_none() && !matches!(key, ChunkGroupKey::NamedAsync { .. }) {
         bail!("a {kind} chunk group needs an entry or a parent");
     }
     ChunkGroupIdent::from_identity(
@@ -2173,6 +2181,7 @@ pub async fn compute_chunk_group_info(
         if !named_async_isolated_roots.is_empty() {
             let starts = entry_chunk_group_keys
                 .values()
+                .flatten()
                 .filter_map(|key| chunk_groups_map.get_index_of(key).map(|i| i as u32));
             runtime_chunk_groups.insert(
                 None,
@@ -2180,7 +2189,8 @@ pub async fn compute_chunk_group_info(
             );
             for root in named_async_isolated_roots {
                 let index = chunk_groups_map
-                    .get_index_of(&ChunkGroupKey::Isolated(root))
+                    .get_index_of(&ChunkGroupKey::Worker(root))
+                    .or_else(|| chunk_groups_map.get_index_of(&ChunkGroupKey::Isolated(root)))
                     .context("Named async worker root not found")?;
                 runtime_chunk_groups.insert(
                     Some(root),
@@ -2286,6 +2296,8 @@ type AsyncReference = (
     u32,
 );
 
+type WebWorkerReference = (ResolvedVc<Box<dyn Module>>, ResolvedVc<Box<dyn Module>>);
+
 /// A shared reference: `(referencing module, referenced module, merge tag)`.
 type SharedReference = (
     ResolvedVc<Box<dyn Module>>,
@@ -2339,7 +2351,7 @@ fn compute_async_loader_relevant_chunk_groups<'a>(
     async_loader_chunk_groups: &'a FxHashMap<AsyncLoaderKey<dyn Module>, Bitset>,
     async_references: &FxHashSet<AsyncReference>,
     shared_references: &FxHashSet<SharedReference>,
-    web_worker_references: &FxHashSet<AsyncReference>,
+    web_worker_references: &FxHashSet<WebWorkerReference>,
     collected_modules: &ReadRef<CollectedModules>,
 ) -> Result<FxHashMap<ChunkGroupKey, AsyncLoaderRelevantChunkGroups>> {
     let _span = tracing::info_span!("compute async loader relevant chunk groups").entered();

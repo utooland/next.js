@@ -43,7 +43,8 @@ mod worker_thread;
 ))]
 pub use self::worker_thread::{
     NapiTaskMessage, NapiWorkerCreation, NapiWorkerTermination, recv_task_message_in_worker,
-    register_worker_scheduler, send_task_message, worker_created,
+    register_worker_scheduler, send_task_message, worker_created, worker_creation_failed,
+    worker_exited,
 };
 
 static OPERATION_TASK_ID: AtomicU32 = AtomicU32::new(1);

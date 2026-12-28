@@ -33,7 +33,7 @@ pub fn available_parallelism() -> Result<NonZeroUsize, Arc<io::Error>> {
                 let value = raw.parse::<NonZeroUsize>().unwrap_or_else(|err| {
                     panic!("Invalid TURBO_TASKS_AVAILABLE_PARALLELISM={raw:?}: {err}")
                 });
-                let detected = match thread::available_parallelism() {
+                let detected = match available_parallelism_impl() {
                     Ok(detected) => detected.to_string(),
                     Err(_) => "unknown".to_string(),
                 };

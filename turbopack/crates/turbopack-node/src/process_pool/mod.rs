@@ -736,27 +736,9 @@ impl NodeBackend for ChildProcessesBackend {
 }
 
 /// Until a worker is acquired, canceling its future must remove the request from the backlog.
-struct PendingOperation<'a> {
-    stats: &'a Mutex<NodeJsPoolStats>,
-    started: bool,
-}
-
-impl Drop for PendingOperation<'_> {
-    fn drop(&mut self) {
-        if !self.started {
-            self.stats.lock().cancel_queued_task();
-        }
-    }
-}
-
 #[async_trait::async_trait]
 impl EvaluateOperation for ChildProcessPool {
     async fn operation(&self, affinity: Option<u64>) -> Result<Box<dyn Operation>> {
-        self.stats.lock().add_queued_task();
-        let mut pending = PendingOperation {
-            stats: &self.stats,
-            started: false,
-        };
         let operation = {
             let _guard = duration_span!("Node.js operation", blocking = true);
             let resource = affinity.map(ResourceTag::new);
@@ -777,8 +759,6 @@ impl EvaluateOperation for ChildProcessPool {
             }
         };
 
-        // ChildProcessOperation now accounts for this request on completion.
-        pending.started = true;
         Ok(Box::new(operation))
     }
 
@@ -813,26 +793,25 @@ impl ChildProcessPool {
     ) -> Result<(NodeJsPoolProcess, OperationPermits)> {
         self.permits
             .acquire_with_queue_state(
-                |queued| {
-                    IdleWorker::Wait(async move {
-                        if let Some(tag) = resource
-                            && self.seen_resources[tag.slot].load(Ordering::Relaxed) == tag.value
-                        {
-                            let matches =
-                                |process: &NodeJsPoolProcess| tag.matches(&process.resources);
-                            let preferred = if queued && self.wait_for_locality {
-                                timeout(LOCALITY_WAIT, self.idle_processes.pop_matching(matches))
-                                    .await
-                                    .ok()
-                            } else {
-                                self.idle_processes.try_take(matches)
-                            };
-                            if let Some(process) = preferred {
-                                return Ok(process);
-                            }
+                |queued| async move {
+                    // Resolve the locality hint before racing idle workers against a new
+                    // process. Starting that race during the bounded wait defeats affinity.
+                    if let Some(tag) = resource
+                        && self.seen_resources[tag.slot].load(Ordering::Relaxed) == tag.value
+                    {
+                        let matches = |process: &NodeJsPoolProcess| tag.matches(&process.resources);
+                        let preferred = if queued && self.wait_for_locality {
+                            timeout(LOCALITY_WAIT, self.idle_processes.pop_matching(matches))
+                                .await
+                                .ok()
+                        } else {
+                            self.idle_processes.try_take(matches)
+                        };
+                        if let Some(process) = preferred {
+                            return IdleWorker::Ready(process);
                         }
-                        Ok(self.idle_processes.pop().await)
-                    })
+                    }
+                    IdleWorker::Wait(async { Ok(self.idle_processes.pop().await) })
                 },
                 || self.create_process(),
             )

@@ -159,6 +159,19 @@ impl GlobCompletionWithTimestamps {
     }
 }
 
+/// Wall-clock time on the same Unix epoch as the filesystem's modification times.
+pub fn current_time_nanos() -> u64 {
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    {
+        // Browser file metadata and Date.now() both use milliseconds.
+        (js_sys::Date::now() as u64).saturating_mul(1_000_000)
+    }
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    {
+        system_time_to_nanos(SystemTime::now())
+    }
+}
+
 /// Converts a [`SystemTime`] to nanoseconds since the Unix epoch, as used by
 /// [`CompletionWithTimestamps`]. Times before the epoch are clamped to it.
 pub fn system_time_to_nanos(time: SystemTime) -> u64 {

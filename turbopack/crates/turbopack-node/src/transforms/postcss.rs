@@ -732,7 +732,7 @@ impl PostCssTransformedAsset {
                     return Ok(ProcessPostCssResult {
                         content: self.source.content().to_resolved().await?,
                         source_map: original_source_map,
-                        assets: Vec::new(),
+                        emitted_files: Vec::new(),
                     }
                     .cell());
                 }

@@ -283,6 +283,11 @@ pub async fn make_chunk_group(
         .copied()
         .map(async |(module, worker_type)| {
             let availability_info = match worker_type {
+                // Dedicated worker loaders can refer back to their manifest entry by ID.
+                // Shared workers still need the cycle check below, even with a manifest.
+                WorkerType::WebWorker if *chunking_context.worker_chunks_in_manifest().await? => {
+                    AvailabilityInfo::root().in_web_worker()
+                }
                 WorkerType::WebWorker => if availability_info.is_in_web_worker() {
                     new_availability_info
                 } else {

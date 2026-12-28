@@ -2253,6 +2253,11 @@ impl Visit for Analyzer<'_> {
     }
 
     fn visit_var_decl(&mut self, node: &VarDecl) {
+        // Loop heads also contain VarDecl directly, without a wrapping Decl.
+        let ids: Vec<Id> = find_pat_ids(&node.decls);
+        for id in ids {
+            self.register_declaration(id);
+        }
         // `using` declarations aren't handled here: disposing them calls a method of the value
         // when the module finishes evaluating.
         for decl in &node.decls {
@@ -2314,15 +2319,6 @@ impl Visit for Analyzer<'_> {
             | Decl::TsTypeAlias(_)
             | Decl::TsEnum(_)
             | Decl::TsModule(_) => {}
-        }
-        node.visit_children_with(self);
-    }
-
-    fn visit_var_decl(&mut self, node: &VarDecl) {
-        // Loop heads also contain VarDecl directly, without a wrapping Decl.
-        let ids: Vec<Id> = find_pat_ids(&node.decls);
-        for id in ids {
-            self.register_declaration(id);
         }
         node.visit_children_with(self);
     }

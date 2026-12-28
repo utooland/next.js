@@ -286,7 +286,7 @@ impl CachedExternalModule {
                     // After loading, check again if the variable is available
                     writeln!(
                         code,
-                        "  if (typeof globalThis[{}] !== 'undefined') {{",
+                        "  if (Object.prototype.hasOwnProperty.call(globalThis, {})) {{",
                         StringifyJs(variable_name)
                     )?;
                     writeln!(

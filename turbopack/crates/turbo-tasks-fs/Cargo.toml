@@ -61,6 +61,7 @@ url = { workspace = true }
 notify-types = { workspace = true }
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+js-sys = { version = "0.3.78" }
 tokio-fs-ext = { version = "0.7.8", features = ["opfs_offload", "opfs_watch"] }
 urlencoding = { workspace = true }
 

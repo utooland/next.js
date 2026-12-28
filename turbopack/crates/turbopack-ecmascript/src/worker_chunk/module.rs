@@ -6,7 +6,8 @@ use turbo_tasks_fs::{FileSystem, FileSystemPath};
 use turbopack_core::{
     chunk::{
         AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunkingContextExt,
-        ChunksData, EvaluatableAsset, availability_info::AvailabilityInfo, worker_type::WorkerType,
+        ChunkingType, ChunksData, EvaluatableAsset, ModuleChunkItemIdExt,
+        availability_info::AvailabilityInfo, worker_type::WorkerType,
     },
     context::AssetContext,
     file_source::FileSource,
@@ -25,7 +26,7 @@ use crate::{
     },
     embed_js::embed_fs,
     runtime_functions::TURBOPACK_EXPORT_VALUE,
-    utils::StringifyJs,
+    utils::{StringifyJs, StringifyModuleId},
 };
 
 /// The `createWorker` runtime helper for `worker_type`, resolved through `asset_context`.
@@ -79,6 +80,41 @@ pub async fn worker_loader_asset_ident_for(
         .await?
         .with_modifier(worker_type.modifier_str())
         .into_vc())
+}
+
+/// Manifest entries carry final chunk paths. Worker loaders are synthesized
+/// during chunking, so find their targets on the graph edges instead.
+pub fn manifest_workers(
+    graph: &ModuleGraph,
+    entries: impl IntoIterator<Item = ResolvedVc<Box<dyn Module>>>,
+) -> Result<Vec<Vc<WorkerLoaderModule>>> {
+    let mut workers = turbo_tasks::FxIndexSet::default();
+    graph.traverse_edges_bfs(entries, |parent, target| {
+        if let Some((_, reference)) = parent
+            && matches!(
+                reference.chunking_type,
+                ChunkingType::Worker {
+                    ty: WorkerType::WebWorker | WorkerType::SharedWebWorker
+                }
+            )
+            && let Some(module) = ResolvedVc::try_sidecast::<Box<dyn ChunkableModule>>(target)
+        {
+            workers.insert(module);
+        }
+        Ok(GraphTraversalAction::Continue)
+    })?;
+    // WebWorker and SharedWorker use the same loader ID and self-contained
+    // chunk list. The referring module supplies the constructor at runtime.
+    Ok(workers
+        .into_iter()
+        .map(|module| {
+            WorkerLoaderModule::new(
+                *module,
+                WorkerType::WebWorker,
+                AvailabilityInfo::root().in_web_worker(),
+            )
+        })
+        .collect())
 }
 
 /// The WorkerLoaderModule is a module that creates a separate chunk group for the given module
@@ -393,33 +429,12 @@ impl EcmascriptChunkPlaceable for WorkerLoaderModule {
                 let worker_config = if *chunking_context.worker_chunks_in_manifest().await? {
                     // Forward only this worker's reachable loaders. Unrelated workers must
                     // not change its URL, especially a SharedWorker's shared identity.
-                    let mut workers = Vec::new();
-                    module_graph.await?.traverse_nodes_dfs(
-                        [ResolvedVc::upcast(this.inner)],
-                        &mut workers,
-                        |module, workers| {
-                            if let Some(worker) =
-                                ResolvedVc::try_downcast_type::<WorkerLoaderModule>(module)
-                            {
-                                workers.push(worker);
-                            }
-                            Ok(GraphTraversalAction::Continue)
-                        },
-                        |_, _| Ok(()),
-                    )?;
-                    let mut worker_ids = workers
-                        .into_iter()
-                        .map(async |worker| {
-                            if matches!(worker.await?.worker_type, WorkerType::NodeWorkerThread) {
-                                return Ok(None);
-                            }
-                            Ok(Some(worker.chunk_item_id(chunking_context).await?))
-                        })
-                        .try_join()
-                        .await?
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>();
+                    let mut worker_ids =
+                        manifest_workers(&*module_graph.await?, [ResolvedVc::upcast(this.inner)])?
+                            .into_iter()
+                            .map(async |worker| worker.chunk_item_id(chunking_context).await)
+                            .try_join()
+                            .await?;
                     worker_ids.sort_unstable();
                     worker_ids.dedup();
                     format!(

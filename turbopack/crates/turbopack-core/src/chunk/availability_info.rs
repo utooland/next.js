@@ -141,6 +141,7 @@ impl AvailabilityInfo {
         let chunk_groups = ChunkGroupIdentSet::from_idents(module_graph, idents);
         Ok(Self {
             flags: self.flags,
+            isolated_root: self.isolated_root,
             available_chunk_groups: Some(
                 if let Some(available_chunk_groups) = self.available_chunk_groups {
                     available_chunk_groups
@@ -200,11 +201,7 @@ impl AvailabilityInfo {
     pub fn in_web_worker(self) -> Self {
         let mut flags = self.flags;
         flags.set_is_in_web_worker(true);
-        Self {
-            flags,
-            available_chunk_groups: self.available_chunk_groups,
-            entry_group: self.entry_group,
-        }
+        Self { flags, ..self }
     }
 
     pub fn is_in_web_worker(&self) -> bool {

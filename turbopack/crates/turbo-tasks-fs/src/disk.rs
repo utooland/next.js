@@ -11,7 +11,6 @@ use std::{
     ops::ControlFlow,
     path::{Component, MAIN_SEPARATOR, Path, PathBuf, Prefix},
     sync::{Arc, LazyLock, Weak},
-    time::SystemTime,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::{
@@ -52,7 +51,7 @@ use crate::{
     FileSystemPathOption, LinkContent, LinkTarget, Mtime, PersistedFileContent,
     RawDirectoryContent, RawDirectoryEntry, WriteLinkContent, WriteLinkTargetType,
     canonicalized_path_cache::CanonicalizedPathWalkCache,
-    completion_with_timestamps::system_time_to_nanos,
+    completion_with_timestamps::{current_time_nanos, system_time_to_nanos},
     invalidation::Write,
     invalidator_map::InvalidatorMap,
     mutex_map::MutexMap,
@@ -1126,6 +1125,12 @@ impl DiskFileSystem {
 /// ancestor modification time. Errors other than "not found" mean the file might have changed at
 /// any point.
 async fn stat_mtime(inner: &DiskFileSystemInner, path: &Path) -> Mtime {
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    let metadata = crate::wasm_fs_offload::CLIENT
+        .metadata(path)
+        .concurrency_limited(&inner.read_semaphore)
+        .await;
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     let metadata = retry_blocking(|| std::fs::metadata(path))
         .instrument(tracing::info_span!("stat file", name = ?path))
         .concurrency_limited(&inner.read_semaphore)
@@ -1814,7 +1819,7 @@ impl FileSystem for DiskFileSystem {
                 Mtime::NotFound {
                     ancestor_mtime: None,
                 },
-                system_time_to_nanos(SystemTime::now()),
+                current_time_nanos(),
             )
             .cell());
         }
@@ -1824,7 +1829,7 @@ impl FileSystem for DiskFileSystem {
         fs_path.read().await?;
         // Content changes from this point on invalidate this task. Since `read()` may have been
         // cached, this is an upper bound on when the subscription started.
-        let read_timestamp = system_time_to_nanos(SystemTime::now());
+        let read_timestamp = current_time_nanos();
         let full_path = self.to_sys_path_raw(&fs_path);
         let mut mtime = stat_mtime(&self.inner, &full_path).await;
         if matches!(mtime, Mtime::NotFound { .. }) {

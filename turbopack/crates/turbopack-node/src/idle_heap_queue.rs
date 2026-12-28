@@ -64,7 +64,7 @@ impl<T: Ord> IdleHeapQueue<T> {
     /// Waits for any matching idle item. The caller supplies its own time limit.
     pub(super) async fn pop_matching(&self, matches: impl Fn(&T) -> bool) -> T {
         loop {
-            let mut changed = pin!(self.idle_changed.notified());
+            let mut changed = pin!(self.pushed_or_closed.notified());
             changed.as_mut().enable();
             if let Some(item) = self.try_take(&matches) {
                 return item;

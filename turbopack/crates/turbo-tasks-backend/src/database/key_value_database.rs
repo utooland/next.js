@@ -1,5 +1,6 @@
 //! The key spaces of the persistent cache database.
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use turbo_persistence::{Compression, FamilyConfig, FamilyKind, KeyHash, shard::ShardBits};
 
 /// Logical key namespaces within the database, each stored as a separate `turbo-persistence`

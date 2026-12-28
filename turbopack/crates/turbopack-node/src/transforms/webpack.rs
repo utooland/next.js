@@ -2,7 +2,6 @@ use std::{
     hash::BuildHasher,
     mem::take,
     path::{Component, Path},
-    time::SystemTime,
 };
 
 use anyhow::{Context, Result, bail};
@@ -23,12 +22,12 @@ use turbo_tasks::{
 use turbo_tasks_env::ProcessEnv;
 use turbo_tasks_fs::{
     CompletionWithTimestamps, DirectoryContent, DirectoryEntry, DiskFileSystem, File, FileContent,
-    FileSystemEntryType, FileSystemPath, RealPathErrorType,
+    FileSystemEntryType, FileSystemPath, RealPathErrorType, current_time_nanos,
     glob::{Glob, GlobOptions},
     json::parse_json_with_source_context,
     may_have_changed_since,
     rope::Rope,
-    system_time_to_nanos, to_sys_path,
+    to_sys_path,
 };
 use turbo_unix_path::sys_to_unix;
 use turbopack_core::{
@@ -1343,7 +1342,7 @@ impl EvaluateContext for WebpackLoaderContext {
     }
 
     fn evaluation_started(&self, state: &mut Self::State) {
-        state.evaluation_started = Some(system_time_to_nanos(SystemTime::now()));
+        state.evaluation_started = Some(current_time_nanos());
     }
 
     fn keep_alive(&self) -> bool {
@@ -1504,7 +1503,7 @@ impl EvaluateContext for WebpackLoaderContext {
                         directory_subscriptions
                     )?;
                     // Taken after all tracking results were read, see `may_have_changed_since`.
-                    let now = system_time_to_nanos(SystemTime::now());
+                    let now = current_time_nanos();
                     let may_have_changed = state.evaluation_started.is_some_and(|started| {
                         [
                             build_files_timestamp,

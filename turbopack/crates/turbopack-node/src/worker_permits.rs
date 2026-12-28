@@ -62,6 +62,7 @@ impl WorkerPermits {
     ///
     /// The operation is counted as a queued task from now on. The returned [`OperationPermits`]
     /// must be held until the operation ends.
+    #[cfg(any(test, feature = "worker_pool"))]
     pub(crate) async fn acquire<T, W, B>(
         &self,
         idle: impl FnOnce() -> IdleWorker<T, W>,
@@ -71,10 +72,32 @@ impl WorkerPermits {
         W: Future<Output = Result<T>>,
         B: Future<Output = Result<T>>,
     {
-        let queued = QueuedTask::new(self.stats.clone());
-        let concurrency_permit = self.concurrency_semaphore.clone().acquire_owned().await?;
+        self.acquire_with_queue_state(|_| std::future::ready(idle()), boot)
+            .await
+    }
 
-        let wait = match idle() {
+    /// Only a request that actually waited for a permit may wait for locality.
+    pub(crate) async fn acquire_with_queue_state<T, W, B, I: Future<Output = IdleWorker<T, W>>>(
+        &self,
+        idle: impl FnOnce(bool) -> I,
+        boot: impl FnOnce() -> B,
+    ) -> Result<(T, OperationPermits)>
+    where
+        W: Future<Output = Result<T>>,
+        B: Future<Output = Result<T>>,
+    {
+        let queued = QueuedTask::new(self.stats.clone());
+        let (concurrency_permit, waited) =
+            match self.concurrency_semaphore.clone().try_acquire_owned() {
+                Ok(permit) => (permit, false),
+                Err(tokio::sync::TryAcquireError::NoPermits) => (
+                    self.concurrency_semaphore.clone().acquire_owned().await?,
+                    true,
+                ),
+                Err(err) => return Err(err.into()),
+            };
+
+        let wait = match idle(waited).await {
             IdleWorker::Ready(worker) => {
                 let permits = AcquiredPermits::Idle {
                     _concurrency_permit: concurrency_permit,
@@ -86,8 +109,12 @@ impl WorkerPermits {
 
         let bootup = async {
             let permit = self.bootup_semaphore.clone().acquire_owned().await;
-            let wait_time = self.stats.lock().wait_time_before_bootup();
-            sleep(wait_time).await;
+            // The browser worker does not run a Tokio timer driver.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let wait = self.stats.lock().wait_time_before_bootup();
+                sleep(wait).await;
+            }
             permit
         };
 

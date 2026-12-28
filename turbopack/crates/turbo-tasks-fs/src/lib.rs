@@ -57,8 +57,8 @@ use turbo_tasks::{NonLocalValue, ResolvedVc, ValueToString, Vc, turbobail, turbo
 pub use crate::{
     cell_rope::{CellRope, CellRopeBuilder, CellRopeSegment, ComposedFile, SkippableRope},
     completion_with_timestamps::{
-        CompletionWithTimestamps, GlobCompletionWithTimestamps, Mtime, may_have_changed_since,
-        system_time_to_nanos,
+        CompletionWithTimestamps, GlobCompletionWithTimestamps, Mtime, current_time_nanos,
+        may_have_changed_since, system_time_to_nanos,
     },
     content::{
         File, FileContent, FileJsonContent, FileLine, FileLinesContent, FileMeta, LinkContent,

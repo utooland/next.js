@@ -322,6 +322,7 @@ async fn apply_module_type(
 }
 
 /// The module for a WebAssembly source is its generated ES loader module, see [`wasm_loader`].
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 async fn apply_webassembly_module_type(
     source: ResolvedVc<Box<dyn Source>>,
     source_ty: WebAssemblySourceType,

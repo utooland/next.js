@@ -9445,6 +9445,7 @@ dependencies = [
  "futures",
  "include_dir",
  "indexmap 2.14.0",
+ "js-sys",
  "jsonc-parser 0.26.3",
  "libc",
  "mime",

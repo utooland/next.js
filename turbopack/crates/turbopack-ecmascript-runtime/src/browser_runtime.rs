@@ -57,6 +57,7 @@ pub fn browser_runtime_options(
     external_runtime: ExternalRuntime,
     entry_root_export: Option<RcStr>,
     support_component_chunks: bool,
+    support_module_federation: bool,
     bootstrap_metadata_attribute: Option<RcStr>,
 ) -> Vc<BrowserRuntimeOptions> {
     BrowserRuntimeOptions {
@@ -64,6 +65,7 @@ pub fn browser_runtime_options(
         external_runtime,
         entry_root_export,
         support_component_chunks,
+        support_module_federation,
         bootstrap_metadata_attribute,
     }
     .cell()
@@ -164,7 +166,6 @@ pub async fn get_browser_runtime_code(
     let chunk_lists_global = format!("{}_CHUNK_LISTS", chunk_loading_global);
     let chunk_update_listeners_global =
         chunk_update_listeners_global_name(chunk_loading_global.as_str());
-    let options = options.await?;
     let include_async_module_runtime = options.include_async_module_runtime;
     let entry_root_export = &options.entry_root_export;
     let support_component_chunks = options.support_component_chunks;

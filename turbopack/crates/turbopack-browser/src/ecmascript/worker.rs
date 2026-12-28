@@ -281,15 +281,6 @@ fn generate_worker_bootstrap_code(
             code,
             r##"
 
-            // Chunks are relative to the origin; only allow loading same-origin scripts.
-            function sameOriginUrl(chunk) {{
-                var chunkUrl = new URL(chunk, location.origin);
-                if (chunkUrl.origin !== location.origin) {{
-                    abort("Refusing to load script from foreign origin: " + chunkUrl.origin);
-                }}
-                return chunkUrl.toString();
-            }}
-
             var runtimeUrl = chunkUrls.length > 1 ? chunkUrls.splice(1, 1)[0] : undefined;
             "##,
         )?;
@@ -329,9 +320,10 @@ fn generate_worker_bootstrap_code(
             code,
             r##"
 
-            // Load the runtime last so it drains the registrations of the chunks loaded before it.
-            if (runtimeUrl) loadOrder.push(runtimeUrl);
+            // An exporting bootstrap needs the runtime first. Otherwise it drains the queue last.
+            if (runtimeUrl) loadOrder.{}(runtimeUrl);
             "##,
+            if entry_root_export { "unshift" } else { "push" },
         )?;
     }
 

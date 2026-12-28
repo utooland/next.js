@@ -440,7 +440,7 @@ async fn to_single_pattern_mapping(
             }
             ResolveType::WorkerLoader(worker_type) => {
                 let ident =
-                    chunking_context.worker_loader_chunk_item_ident(*chunkable, worker_type);
+                    chunking_context.worker_loader_chunk_item_ident(*chunkable, *worker_type);
                 let loader_id = chunking_context
                     .chunk_item_id_strategy()
                     .await?

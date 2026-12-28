@@ -67,8 +67,9 @@ export const run = async (
   }
 
   while (true) {
-    const { taskId, data: msg_buf } =
-      await binding.recvTaskMessageInWorker(workerId)
+    const message = await binding.recvTaskMessageInWorker(workerId)
+    if (message == null) return
+    const { taskId, data: msg_buf } = message
 
     const msg = JSON.parse(TEXT_DECODER.decode(msg_buf)) as
       | {

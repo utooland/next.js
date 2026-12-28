@@ -108,12 +108,14 @@ impl EcmascriptEmitOptions {
         let Some(options) = find_emit_option::<Self>(chunking_context.emit_options()).await? else {
             return Ok(None);
         };
-        let compresses_with_arrows = options
-            .await?
-            .swc_minify_options
-            .as_ref()
-            .and_then(|options| options.compress.as_ref())
-            .is_some_and(|compress| compress.arrows);
+        let value = options.await?;
+        let compresses_with_arrows = [
+            &value.chunk_item_minify_options,
+            &value.standalone_minify_options,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|opts| opts.compress.as_ref().is_some_and(|c| c.arrows));
         // SWC can introduce arrow functions when compressing code already lowered to ES5.
         if compresses_with_arrows
             && !*chunking_context
@@ -157,12 +159,12 @@ impl EcmascriptEmitOptions {
     /// bytes without changing any module's own hash.
     pub fn deterministic_hash(&self) -> u64 {
         let mut hasher = Xxh3StdHasher(Xxh3Hash64Hasher::new());
-        // Preserve the legacy hash for whole-chunk and unminified output.
-        self.swc_minify_options.hash(&mut hasher);
+        self.standalone_minify_options.hash(&mut hasher);
         self.indent.hash(&mut hasher);
         self.merged_module_comments.hash(&mut hasher);
-        if self.swc_minify_options.is_some() && !self.minify_whole_chunk {
+        if !self.minify_whole_chunk && self.chunk_item_minify_options.is_some() {
             hasher.write_u8(1);
+            self.chunk_item_minify_options.hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -173,10 +175,13 @@ async fn without_compression_arrows(
     options: Vc<EcmascriptEmitOptions>,
 ) -> Result<Vc<EcmascriptEmitOptions>> {
     let mut options = options.owned().await?;
-    if let Some(compress) = options
-        .swc_minify_options
-        .as_mut()
-        .and_then(|options| options.compress.as_mut())
+    for compress in [
+        &mut options.chunk_item_minify_options,
+        &mut options.standalone_minify_options,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|opts| opts.compress.as_mut())
     {
         compress.arrows = false;
     }
