@@ -78,7 +78,12 @@ async fn ignore_late_watcher_batch() {
         let id = task.task_id();
         let (done, wait) = tokio::sync::oneshot::channel();
         turbo_tasks::spawn_thread(move || {
+            let mut set = auto_hash_map::AutoSet::default();
+            set.insert(id);
+            worker.backend().invalidate_task(id, &worker);
             worker.backend().invalidate_tasks(&[id], &worker);
+            worker.backend().invalidate_tasks_set(&set, &worker);
+            worker.backend().invalidate_serialization(id, &worker);
             done.send(()).unwrap();
         });
         wait.await?;

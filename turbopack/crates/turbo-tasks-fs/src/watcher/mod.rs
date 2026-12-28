@@ -11,7 +11,10 @@ use std::{
     collections::BTreeSet,
     fmt,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -282,6 +285,71 @@ impl State {
     }
 }
 
+/// Lock-free active token for a WASM `watch_dir` registration.
+///
+/// The browser OPFS watcher callback runs synchronously on the JS worker thread, where blocking on
+/// `DiskWatcher::state` (`tokio::sync::RwLock`) would deadlock. Dropping this guard when
+/// `DiskWatcher::stop_watching` transitions state to `Stopped` (or when `DiskWatcher` itself is
+/// dropped) atomically deactivates the associated callback without cross-thread locking, and a
+/// subsequent `start_watching` mints a fresh `Arc<AtomicBool>` so stale callbacks remain inert.
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+struct WasmWatchGuard {
+    id: u64,
+    active: Arc<AtomicBool>,
+    unwatched: bool,
+}
+
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+impl WasmWatchGuard {
+    fn new() -> (Self, Arc<AtomicBool>) {
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let id = crate::wasm_fs_offload::next_watch_id();
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        let id = {
+            use std::sync::atomic::AtomicU64;
+            static NEXT_TEST_WATCH_ID: AtomicU64 = AtomicU64::new(1);
+            NEXT_TEST_WATCH_ID.fetch_add(1, Ordering::Relaxed)
+        };
+        let active = Arc::new(AtomicBool::new(true));
+        (
+            Self {
+                id,
+                active: active.clone(),
+                unwatched: false,
+            },
+            active,
+        )
+    }
+
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    async fn stop_and_wait(mut self) {
+        self.active.store(false, Ordering::Release);
+        self.unwatched = true;
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        crate::wasm_fs_offload::unwatch_dir_and_wait(self.id).await;
+    }
+}
+
+impl Drop for WasmWatchGuard {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        if !self.unwatched {
+            self.unwatched = true;
+            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+            crate::wasm_fs_offload::unwatch_dir_detached(self.id);
+        }
+    }
+}
+
 /// Used when the resolved [`DiskWatcherConfig::recursive_mode`] is
 /// [`DiskWatcherRecursiveMode::Recursive`] (default on macOS and Windows when not polling).
 enum RecursiveState {
@@ -292,6 +360,8 @@ enum RecursiveState {
         /// Hold onto the watcher: When this is dropped, it will cause the channel to disconnect
         #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         _notify_watcher: NotifyWatcher,
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        _watch_guard: WasmWatchGuard,
     },
 }
 
@@ -308,6 +378,8 @@ enum NonRecursiveState {
 struct NonRecursiveWatchingState {
     #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     notify_watcher: NotifyWatcher,
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    _watch_guard: WasmWatchGuard,
     /// Keeps track of which directories are currently or were previously watched by
     /// [`Self::notify_watcher`].
     ///
@@ -779,61 +851,64 @@ impl DiskWatcher {
         let root_path = fs.root_path().to_path_buf();
         let recursive_mode = watcher.state.recursive_mode();
         let report_invalidation_reason = watcher.config.report_invalidation_reason;
+        let (watch_guard, active) = WasmWatchGuard::new();
         let callback_fs = fs.clone();
-        wasm_fs_offload::CLIENT
-            .watch_dir(&root_path, true, move |event| {
-                let Some(event) = callback_fs
-                    .watcher()
-                    .filter_event(event, callback_fs.root_path())
-                    .and_then(|event| {
-                        filter_event_paths(event, |path| callback_fs.is_sys_path_denied(path))
-                    })
-                else {
-                    return;
-                };
+        wasm_fs_offload::watch_dir(watch_guard.id(), &root_path, true, move |event| {
+            if !active.load(Ordering::Acquire) {
+                return;
+            }
+            let Some(event) = callback_fs
+                .watcher()
+                .filter_event(event, callback_fs.root_path())
+                .and_then(|event| {
+                    filter_event_paths(event, |path| callback_fs.is_sys_path_denied(path))
+                })
+            else {
+                return;
+            };
 
-                let mut batch = BatchedInvalidations::new(recursive_mode, false);
-                if !batch.add_event(
-                    event,
-                    callback_fs.invalidator_map(),
-                    callback_fs.dir_invalidator_map(),
-                    callback_fs.metadata_invalidator_map(),
-                ) {
-                    return;
-                }
+            let mut batch = BatchedInvalidations::new(recursive_mode, false);
+            if !batch.add_event(
+                event,
+                callback_fs.invalidator_map(),
+                callback_fs.dir_invalidator_map(),
+                callback_fs.metadata_invalidator_map(),
+            ) {
+                return;
+            }
 
-                let Some(turbo_tasks) = callback_fs.turbo_tasks() else {
-                    // TurboTasks was dropped, stop watching
-                    // wasm_fs_offload::CLIENT.stop_watching();
-                    return;
-                };
-                let _guard = callback_fs.tokio_handle().enter();
-                // `invalidation_lock.blocking_write()` hangs in the browser wasm runtime. The
-                // OPFS callback executes the shared batch directly instead.
-                let mut invalidators = Vec::new();
-                let mut changed_paths: Vec<PathBuf> = Vec::new();
-                batch.execute(
-                    callback_fs.invalidator_map(),
-                    callback_fs.dir_invalidator_map(),
-                    callback_fs.metadata_invalidator_map(),
-                    |invalidation_reason_path, invalidator| {
-                        invalidators.push(invalidator);
-                        if changed_paths.last().map(|p| p.as_path())
-                            != Some(invalidation_reason_path)
-                        {
-                            changed_paths.push(invalidation_reason_path.to_path_buf());
-                        }
-                    },
-                );
-                invalidate(
-                    &*callback_fs,
-                    &*turbo_tasks,
-                    report_invalidation_reason,
-                    &changed_paths,
-                    invalidators,
-                );
-            })
-            .await?;
+            if !active.load(Ordering::Acquire) {
+                return;
+            }
+            let Some(turbo_tasks) = callback_fs.turbo_tasks() else {
+                // TurboTasks was dropped, stop watching
+                return;
+            };
+            let _guard = callback_fs.tokio_handle().enter();
+            // `invalidation_lock.blocking_write()` hangs in the browser wasm runtime. The
+            // OPFS callback executes the shared batch directly instead.
+            let mut invalidators = Vec::new();
+            let mut changed_paths: Vec<PathBuf> = Vec::new();
+            batch.execute(
+                callback_fs.invalidator_map(),
+                callback_fs.dir_invalidator_map(),
+                callback_fs.metadata_invalidator_map(),
+                |invalidation_reason_path, invalidator| {
+                    invalidators.push(invalidator);
+                    if changed_paths.last().map(|p| p.as_path()) != Some(invalidation_reason_path) {
+                        changed_paths.push(invalidation_reason_path.to_path_buf());
+                    }
+                },
+            );
+            invalidate(
+                &*callback_fs,
+                &*turbo_tasks,
+                report_invalidation_reason,
+                &changed_paths,
+                invalidators,
+            );
+        })
+        .await?;
 
         // Invalidate reads/writes that occurred before the watcher became active so we do not
         // miss filesystem events in the startup window.
@@ -849,10 +924,13 @@ impl DiskWatcher {
 
         match state_guard {
             StateWriteGuard::Recursive(mut recursive) => {
-                *recursive = RecursiveState::Watching {};
+                *recursive = RecursiveState::Watching {
+                    _watch_guard: watch_guard,
+                };
             }
             StateWriteGuard::NonRecursive(mut non_recursive) => {
                 *non_recursive = NonRecursiveState::Watching(NonRecursiveWatchingState {
+                    _watch_guard: watch_guard,
                     watched: BTreeSet::new(),
                 });
             }
@@ -862,9 +940,34 @@ impl DiskWatcher {
     }
 
     pub async fn stop_watching(&self) {
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let mut wasm_guard = None;
         match &self.state {
-            State::Recursive(state) => *state.write().await = RecursiveState::Stopped,
-            State::NonRecursive(state) => *state.write().await = NonRecursiveState::Stopped,
+            State::Recursive(state) => {
+                let prev = std::mem::replace(&mut *state.write().await, RecursiveState::Stopped);
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                if let RecursiveState::Watching { _watch_guard } = prev {
+                    wasm_guard = Some(_watch_guard);
+                }
+                #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+                drop(prev);
+            }
+            State::NonRecursive(state) => {
+                let prev = std::mem::replace(&mut *state.write().await, NonRecursiveState::Stopped);
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                if let NonRecursiveState::Watching(NonRecursiveWatchingState {
+                    _watch_guard, ..
+                }) = prev
+                {
+                    wasm_guard = Some(_watch_guard);
+                }
+                #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+                drop(prev);
+            }
+        }
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        if let Some(guard) = wasm_guard {
+            guard.stop_and_wait().await;
         }
         // thread will detect the stop because the channel is disconnected when `NotifyWatcher` is
         // dropped
@@ -2433,5 +2536,19 @@ mod tests {
         );
 
         assert!(watcher.should_ignore_path(Path::new("project/node_modules/rc-util/index.js",)));
+    }
+
+    #[test]
+    fn wasm_watch_guard_deactivates_on_drop_and_isolates_restarts() {
+        let (guard1, active1) = WasmWatchGuard::new();
+        assert!(active1.load(Ordering::Acquire));
+
+        drop(guard1);
+        assert!(!active1.load(Ordering::Acquire));
+
+        // Restarting watching mints a new token without re-enabling the stopped registration.
+        let (_guard2, active2) = WasmWatchGuard::new();
+        assert!(!active1.load(Ordering::Acquire));
+        assert!(active2.load(Ordering::Acquire));
     }
 }

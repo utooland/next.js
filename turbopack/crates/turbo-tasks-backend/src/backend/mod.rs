@@ -432,6 +432,17 @@ impl TurboTasksBackend {
         ))
     }
 
+    fn execute_context_if_active<'a>(
+        &'a self,
+        turbo_tasks: &'a TurboTasks<TurboTasksBackend>,
+    ) -> Option<ExecuteContext<'a>> {
+        if turbo_tasks.is_current_task_context() {
+            Some(self.execute_context(turbo_tasks))
+        } else {
+            self.try_execute_context(turbo_tasks)
+        }
+    }
+
     pub(crate) fn start_operation(&self) -> Option<OperationGuard<'_>> {
         if !self.should_persist() {
             return None;
@@ -2276,11 +2287,14 @@ impl TurboTasksBackend {
         if !self.should_track_dependencies() {
             panic!("Dependency tracking is disabled so invalidation is not allowed");
         }
+        let Some(ctx) = self.execute_context_if_active(turbo_tasks) else {
+            return;
+        };
         invalidate(
             [task_id],
             #[cfg(feature = "task_dirty_cause")]
             TaskDirtyCause::Invalidator,
-            self.execute_context(turbo_tasks),
+            ctx,
         );
     }
 
@@ -2330,11 +2344,14 @@ impl TurboTasksBackend {
         if !self.should_track_dependencies() {
             panic!("Dependency tracking is disabled so invalidation is not allowed");
         }
+        let Some(ctx) = self.execute_context_if_active(turbo_tasks) else {
+            return;
+        };
         invalidate(
             tasks.iter().copied(),
             #[cfg(feature = "task_dirty_cause")]
             TaskDirtyCause::Unknown,
-            self.execute_context(turbo_tasks),
+            ctx,
         );
     }
 
@@ -2346,7 +2363,9 @@ impl TurboTasksBackend {
         if task_id.is_transient() {
             return;
         }
-        let mut ctx = self.execute_context(turbo_tasks);
+        let Some(mut ctx) = self.execute_context_if_active(turbo_tasks) else {
+            return;
+        };
         let mut task = ctx.task(task_id, TaskDataCategory::Data);
         task.invalidate_serialization();
     }
@@ -2430,16 +2449,16 @@ impl TurboTasksBackend {
             },
         )))));
 
-        // Mark the cancelled task as session-dependent dirty so it will be re-executed
-        // in the next session. Without this, any reader that encounters the cancelled task
-        // records an error in its output. That error is persisted and would poison
-        // subsequent builds. By marking the task session-dependent dirty, the next build
-        // re-executes it, which invalidates dependents and corrects the stale errors.
-        let data_update = if self.should_track_dependencies() && !task_id.is_transient() {
-            task.update_dirty_state(Some(Dirtyness::SessionDependent))
+        // Mark persistent tracked tasks as session-dependent dirty so they re-execute in the next
+        // session without poisoning persisted readers, while clearing current-session dirty state
+        // for all canceled tasks (including transient or untracked tasks) so aggregating ancestors
+        // drop their dirty container count and wake any `ReadConsistency::Strong` listeners.
+        let new_dirtyness = if self.should_track_dependencies() && !task_id.is_transient() {
+            Some(Dirtyness::SessionDependent)
         } else {
             None
         };
+        let data_update = task.update_dirty_state(new_dirtyness);
 
         let old = task.set_in_progress(InProgressState::Canceled);
         debug_assert!(old.is_none(), "InProgress already exists");
