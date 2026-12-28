@@ -117,6 +117,14 @@ pub(super) fn make_task_dirty_without_scheduling(
     let task_name = task.get_task_name();
     #[cfg(feature = "trace_task_dirty")]
     let task_id = task.id();
+    if matches!(task.get_in_progress(), Some(InProgressState::Canceled)) {
+        // Tasks canceled by shutdown will never execute again in this session (`has_in_progress()`
+        // stays true, so `add_scheduled` below would return false). Persistent tracked tasks were
+        // already marked `Dirtyness::SessionDependent` by `task_execution_canceled` so they will
+        // re-execute in the next session; flipping `current_session_clean` back to false here
+        // would permanently strand `ReadConsistency::Strong` ancestors on `all_clean_event`.
+        return None;
+    }
     if make_stale
         && let Some(InProgressState::InProgress(InProgressStateInner { stale, .. })) =
             task.get_in_progress_mut()
