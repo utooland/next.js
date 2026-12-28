@@ -698,7 +698,7 @@ impl EvaluateContext for TestEvaluateContext {
 async fn start_test_evaluation(pool: &EvaluatePool, mode: &str, tag: &str) -> EvaluationInFlight {
     let message = serde_json::json!({"type": "evaluate", "args": [mode, tag]});
     start_evaluation(
-        pool.operation().await.unwrap(),
+        pool.operation(None).await.unwrap(),
         Bytes::from(serde_json::to_vec(&message).unwrap()),
     )
     .await

@@ -46,11 +46,20 @@ it('preserves cycles and evaluation order', () => {
 })
 
 it('merges fragments with dynamic CJS reexports', () => {
-  expect(Array.from(__turbopack_modules__.keys())).not.toContainEqual(
-    expect.stringMatching(
-      /mergeable-parts\/input\/dynamic-reexport\.js \[test\] \(ecmascript\) <(exports|facade|internal part \d+)>$/
-    )
+  // Utoo registers the namespace fallback as an alias of the entry factory.
+  // No fragment may introduce its own factory.
+  const factories = Array.from(__turbopack_modules__.entries())
+  const entry = factories.find(([id]) =>
+    id.endsWith('mergeable-parts/input/index.js [test] (ecmascript)')
   )
+  expect(entry).toBeDefined()
+  for (const [id, factory] of factories) {
+    if (
+      /mergeable-parts\/input\/dynamic-reexport\.js \[test\] \(ecmascript\) <(exports|facade|internal part \d+)>$/.test(id)
+    ) {
+      expect(factory).toBe(entry[1])
+    }
+  }
   expect(staticValue).toBe('from-esm')
   expect(dynamicValue).toBe('from-cjs')
   expect(dynamicNamespace.staticValue).toBe('from-esm')

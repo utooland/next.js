@@ -30,30 +30,74 @@ fn strip_ansi(s: &str) -> std::borrow::Cow<'_, str> {
     ANSI_REGEX.replace_all(s, "")
 }
 
+pub async fn snapshot_issues<I: IntoIterator<Item = ReadRef<PlainIssue>>>(
+    captured_issues: I,
+    issues_path: FileSystemPath,
+    workspace_root: &str,
+) -> Result<()> {
+    snapshot_issues_with(captured_issues, issues_path, workspace_root, |title| {
+        styled_string_to_file_safe_string(title)
+            .replace('/', "__")
+            // We replace these characters because they're not allowed in filenames on Windows.
+            .replace('*', "__star__")
+            .replace('"', "__quo__")
+            .replace('?', "__q__")
+            .replace(':', "__c__")
+            .replace('<', "__lt__")
+            .replace('>', "__gt__")
+            .replace('|', "__pipe__")
+    })
+    .await
+}
+
+/// Pack snapshots use short, hyphenated titles. Keep this convention separate
+/// from upstream fixtures, which encode styling and retain spaces.
+pub async fn snapshot_issues_with_slugs<I: IntoIterator<Item = ReadRef<PlainIssue>>>(
+    captured_issues: I,
+    issues_path: FileSystemPath,
+    workspace_root: &str,
+) -> Result<()> {
+    snapshot_issues_with(captured_issues, issues_path, workspace_root, |title| {
+        let title = plain_issue_title(title);
+        let title = INVALID_FILENAME_CHARS.replace_all(&title, " ");
+        MULTI_SPACE_DASH
+            .replace_all(&title, "-")
+            .trim_matches('-')
+            .to_owned()
+    })
+    .await
+}
+
 // Matches characters that are not allowed or problematic in filenames
 static INVALID_FILENAME_CHARS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[/:*?"<>|'\\]+"#).unwrap());
 // Matches multiple spaces or dashes
 static MULTI_SPACE_DASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s-]+").unwrap());
 
-pub async fn snapshot_issues<I: IntoIterator<Item = ReadRef<PlainIssue>>>(
+fn plain_issue_title(styled_string: &StyledString) -> String {
+    match styled_string {
+        StyledString::Line(parts) | StyledString::Stack(parts) => parts
+            .iter()
+            .map(plain_issue_title)
+            .collect::<Vec<_>>()
+            .join(" "),
+        StyledString::Text(string) | StyledString::Code(string) | StyledString::Strong(string) => {
+            string.to_string()
+        }
+    }
+}
+
+async fn snapshot_issues_with<I: IntoIterator<Item = ReadRef<PlainIssue>>>(
     captured_issues: I,
     issues_path: FileSystemPath,
     workspace_root: &str,
+    filename: fn(&StyledString) -> String,
 ) -> Result<()> {
     let expected_issues = expected(issues_path.clone()).await?;
     let mut seen = FxHashSet::default();
     for plain_issue in captured_issues.into_iter() {
-        let title = styled_string_to_file_safe_string(&plain_issue.title);
-        // Replace invalid filename characters with space, then normalize spaces/dashes
-        let title = INVALID_FILENAME_CHARS.replace_all(&title, " ");
-        let title = MULTI_SPACE_DASH.replace_all(&title, "-");
-        let title = title.trim_matches('-');
-        let title = if title.len() > 50 {
-            &title[0..50]
-        } else {
-            title
-        };
+        let title = filename(&plain_issue.title);
+        let title = &title[..title.floor_char_boundary(50)];
         let hash = encode_hex(plain_issue.internal_hash_ref(true));
 
         let path = issues_path.join(&format!("{title}-{}.txt", &hash[0..6]))?;
@@ -208,14 +252,28 @@ async fn diff_paths(
 
 fn styled_string_to_file_safe_string(styled_string: &StyledString) -> String {
     match styled_string {
-        StyledString::Line(parts) | StyledString::Stack(parts) => parts
-            .iter()
-            .map(styled_string_to_file_safe_string)
-            .collect::<Vec<_>>()
-            .join(" "),
-        StyledString::Text(string) | StyledString::Code(string) | StyledString::Strong(string) => {
-            string.to_string()
+        StyledString::Line(parts) => {
+            let mut string = String::new();
+            string += "__l_";
+            for part in parts {
+                string.push_str(&styled_string_to_file_safe_string(part));
+            }
+            string += "__";
+            string
         }
+        StyledString::Stack(parts) => {
+            let mut string = String::new();
+            string += "__s_";
+            for part in parts {
+                string.push_str(&styled_string_to_file_safe_string(part));
+                string.push('_');
+            }
+            string += "__";
+            string
+        }
+        StyledString::Text(string) => string.to_string(),
+        StyledString::Code(string) => format!("__c_{string}__"),
+        StyledString::Strong(string) => format!("__{string}__"),
     }
 }
 

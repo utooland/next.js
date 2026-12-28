@@ -155,7 +155,6 @@ impl NodeJsPoolStats {
     ))]
     pub(crate) fn snapshot(&self) -> PoolStatsSnapshot {
         PoolStatsSnapshot {
-            queued_tasks: self.queued_tasks,
             bootup_count: self.bootup_count,
             warm_operation_count: self.warm_process_count,
             cold_operation_count: self.cold_process_count,
@@ -199,8 +198,6 @@ impl Debug for NodeJsPoolStats {
 ))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PoolStatsSnapshot {
-    /// Requests waiting for, or currently using, a worker.
-    pub(crate) queued_tasks: u32,
     /// Total number of processes ever successfully booted.
     pub(crate) bootup_count: u32,
     /// Number of completed operations that reused an idle process.
