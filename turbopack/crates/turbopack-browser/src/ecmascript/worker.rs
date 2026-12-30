@@ -21,8 +21,8 @@ use crate::BrowserChunkingContext;
 /// A pre-compiled worker entrypoint that bootstraps workers by reading config from URL params.
 ///
 /// The worker receives a JSON array via URL params of the following structure:
-/// `[TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH, ...forwarded_global_values,
-/// worker_registry?]`
+/// `[PRELOAD_CHUNK_URLS, TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH,
+/// ...forwarded_global_values, worker_registry?]`
 #[turbo_tasks::value(shared)]
 #[derive(ValueToString)]
 #[value_to_string("Ecmascript Browser Worker Entrypoint")]
@@ -70,7 +70,7 @@ impl EcmascriptBrowserWorkerEntrypoint {
             generate_worker_bootstrap_code(&forwarded_globals, shared_runtime, entry_root_export)?;
 
         let ecma_opts = EcmascriptEmitOptions::get_or_default(*this.chunking_context).await?;
-        if let Some(ref swc_opts) = ecma_opts.swc_minify_options {
+        if let Some(ref swc_opts) = ecma_opts.standalone_minify_options {
             code = minify(
                 code,
                 this.chunking_context
@@ -187,7 +187,8 @@ impl GenerateSourceMap for EcmascriptBrowserWorkerEntrypoint {
 /// Generates the worker bootstrap code as inline JavaScript.
 ///
 /// The worker receives a JSON array via URL params of the following structure:
-/// `[TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH, ...forwarded_global_values]`
+/// `[PRELOAD_CHUNK_URLS, TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH,
+/// ...forwarded_global_values]`
 fn generate_worker_bootstrap_code(
     forwarded_globals: &[RcStr],
     shared_runtime: bool,
@@ -196,20 +197,21 @@ fn generate_worker_bootstrap_code(
     let mut code: CodeBuilder = CodeBuilder::new(false, SourceMapGenerationOptions::NONE);
 
     // Generate the Object.assign properties for forwarded globals
-    // params[0] = chunk URLs, params[1] = ASSET_SUFFIX,
-    // params[2] = WORKER_CHUNK_BASE_PATH, params[3+] = forwarded globals
+    // params[0] = preload chunk URLs, params[1] = chunk URLs,
+    // params[2] = ASSET_SUFFIX, params[3] = WORKER_CHUNK_BASE_PATH,
+    // params[4+] = forwarded globals
     let mut global_assignments = vec![
-        "TURBOPACK_NEXT_CHUNK_URLS: chunkUrls".to_string(),
-        "TURBOPACK_ASSET_SUFFIX: param(1)".to_string(),
-        "TURBOPACK_CHUNK_BASE_PATH: param(2)".to_string(),
+        "TURBOPACK_NEXT_CHUNK_URLS: nextChunkUrls".to_string(),
+        "TURBOPACK_ASSET_SUFFIX: param(2)".to_string(),
+        "TURBOPACK_CHUNK_BASE_PATH: param(3)".to_string(),
         format!(
             "TURBOPACK_WORKER_CHUNKS: Array.isArray(params[{n}]) ? params[{n}] : []",
-            n = 3 + forwarded_globals.len()
+            n = 4 + forwarded_globals.len()
         ),
     ];
     for (i, name) in forwarded_globals.iter().enumerate() {
-        // Forwarded globals start at params[3]
-        global_assignments.push(format!("{name}: param({n})", n = i + 3));
+        // Forwarded globals start at params[4]
+        global_assignments.push(format!("{name}: param({n})", n = i + 4));
     }
     let globals_js = global_assignments.join(",\n    ");
 
@@ -227,6 +229,11 @@ fn generate_worker_bootstrap_code(
     // usage.
 
     // Common preamble: validate the worker context and parse the URL params.
+    //
+    // `preloadUrls` (params[0]) are the chunks already loaded in the runtime that created this
+    // worker. They carry module factories this worker's own chunk group omitted (because the
+    // creating runtime already had them), so they must be registered before the worker's
+    // evaluate chunk instantiates the entry module, which is why they come first in the params.
     writedoc!(
         code,
         r##"
@@ -253,7 +260,17 @@ fn generate_worker_bootstrap_code(
 
         var params = JSON.parse(paramsString);
         var param = (n) => typeof params[n] === 'string' ? params[n] : '';
-        var chunkUrls = Array.isArray(params[0]) ? params[0] : [];
+        var preloadUrls = Array.isArray(params[0]) ? params[0] : [];
+        var chunkUrls = Array.isArray(params[1]) ? params[1] : [];
+
+        // Chunks are relative to the origin; only allow loading same-origin scripts.
+        function sameOriginUrl(chunk) {{
+            var chunkUrl = new URL(chunk, location.origin);
+            if (chunkUrl.origin !== location.origin) {{
+                abort("Refusing to load script from foreign origin: " + chunkUrl.origin);
+            }}
+            return chunkUrl.toString();
+        }}
         "##,
     )?;
 
@@ -281,19 +298,39 @@ fn generate_worker_bootstrap_code(
             code,
             r##"
 
-            // Chunks are relative to the origin; only allow loading same-origin scripts.
-            function sameOriginUrl(chunk) {{
-                var chunkUrl = new URL(chunk, location.origin);
-                if (chunkUrl.origin !== location.origin) {{
-                    abort("Refusing to load script from foreign origin: " + chunkUrl.origin);
-                }}
-                return chunkUrl.toString();
-            }}
-
             // The Turbopack runtime is the last asset emitted by (see
             // `BrowserChunkingContext::evaluated_chunk_group`). `createWorker`
             // reverses the chunk list, so it is the first item in `chunkUrls`.
             var runtimeUrl = chunkUrls.length > 0 ? chunkUrls.shift() : undefined;
+            "##,
+        )?;
+    }
+
+    // Build the actual load order and the matching `TURBOPACK_NEXT_CHUNK_URLS`
+    // bookkeeping array. `chunkUrls` arrives reversed (see `createWorker`), so
+    // reversing it back yields the worker's own chunks in load order. Preloaded
+    // chunks go first so their factories are registered before the worker's
+    // evaluate chunk runs the entry module. The runtime reads the current chunk
+    // for each registration by `pop()`ing `TURBOPACK_NEXT_CHUNK_URLS`, so that
+    // array must be exactly the reverse of the load order.
+    writedoc!(
+        code,
+        r##"
+
+        var loadOrder = preloadUrls.concat(chunkUrls.slice().reverse());
+        var nextChunkUrls = loadOrder.slice().reverse();
+        "##,
+    )?;
+
+    if shared_runtime {
+        // Appended only after `nextChunkUrls` is built: the runtime chunk doesn't register through
+        // `TURBOPACK_NEXT_CHUNK_URLS`.
+        writedoc!(
+            code,
+            r##"
+
+            // Load the runtime last so it drains the registrations of the chunks loaded before it.
+            if (runtimeUrl) loadOrder.push(runtimeUrl);
             "##,
         )?;
     }
@@ -309,76 +346,20 @@ fn generate_worker_bootstrap_code(
         globals_js
     )?;
 
-    if shared_runtime && entry_root_export {
-        writedoc!(
-            code,
-            r##"
+    writedoc!(
+        code,
+        r##"
 
-            if (chunkUrls.length > 0 || runtimeUrl) {{
-                var scriptsToLoad = [];
-                // The runtime has no registration to pop from TURBOPACK_NEXT_CHUNK_URLS.
-                if (runtimeUrl) {{
-                    scriptsToLoad.push(sameOriginUrl(runtimeUrl));
-                }}
-                // Keep chunkUrls as a stack matching the original asset load order. Both the
-                // original module chunks and the exporting bootstrap consume their own URLs.
-                for (var i = chunkUrls.length - 1; i >= 0; i--) {{
-                    scriptsToLoad.push(sameOriginUrl(chunkUrls[i]));
-                }}
-                importScripts.apply(self, scriptsToLoad);
+        if (loadOrder.length > 0) {{
+            var scriptsToLoad = [];
+            for (var i = 0; i < loadOrder.length; i++) {{
+                scriptsToLoad.push(sameOriginUrl(loadOrder[i]));
             }}
-            }})();
-            "##,
-        )?;
-    } else if shared_runtime {
-        writedoc!(
-            code,
-            r##"
-
-            if (chunkUrls.length > 0 || runtimeUrl) {{
-                var scriptsToLoad = [];
-                for (var i = 0; i < chunkUrls.length; i++) {{
-                    scriptsToLoad.push(sameOriginUrl(chunkUrls[i]));
-                }}
-
-                // As scripts are loaded, allow them to pop from the array
-                chunkUrls.reverse();
-
-                // Load the runtime last so it drains the registrations enqueued above.
-                if (runtimeUrl) {{
-                    scriptsToLoad.push(sameOriginUrl(runtimeUrl));
-                }}
-
-                importScripts.apply(self, scriptsToLoad);
-            }}
-            }})();
-            "##,
-        )?;
-    } else {
-        writedoc!(
-            code,
-            r##"
-
-            if (chunkUrls.length > 0) {{
-                var scriptsToLoad = [];
-                for (var i = 0; i < chunkUrls.length; i++) {{
-                    var chunk = chunkUrls[i];
-                    // Chunks are relative to the origin.
-                    var chunkUrl = new URL(chunk, location.origin);
-                    if (chunkUrl.origin !== location.origin) {{
-                        abort("Refusing to load script from foreign origin: " + chunkUrl.origin);
-                    }}
-                    scriptsToLoad.push(chunkUrl.toString());
-                }}
-
-                // As scripts are loaded, allow them to pop from the array
-                chunkUrls.reverse();
-                importScripts.apply(self, scriptsToLoad);
-            }}
-            }})();
-            "##,
-        )?;
-    }
+            importScripts.apply(self, scriptsToLoad);
+        }}
+        }})();
+        "##,
+    )?;
 
     Ok(code.build())
 }

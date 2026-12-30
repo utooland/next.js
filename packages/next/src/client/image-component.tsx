@@ -5,8 +5,8 @@ import React, {
   useEffect,
   useContext,
   useState,
+  useMemo,
   forwardRef,
-  use,
   useLayoutEffect,
 } from 'react'
 import ReactDOM from 'react-dom'
@@ -23,9 +23,13 @@ import type { ImageLoaderProps } from '../shared/lib/image-config'
 import { RouterContext } from '../shared/lib/router-context.shared-runtime'
 import { useImageConfig } from './use-image-config'
 
-// This is replaced by webpack alias
-import defaultLoader from 'next/dist/shared/lib/image-loader'
+// This is replaced by a bundler alias. Use a namespace import so a custom
+// loader without a default export can reach the framework's runtime validation
+// instead of failing static ESM export validation first.
+import * as defaultLoaderModule from 'next/dist/shared/lib/image-loader'
 import { useMergedRef } from './use-merged-ref'
+
+const defaultLoader = Reflect.get(defaultLoaderModule, 'default')
 
 if (typeof window === 'undefined') {
   // TODO(as-any): pre-existing cast, not yet reviewed
@@ -47,6 +51,7 @@ type ImageElementProps = ImgProps & {
   onLoadingCompleteRef: React.MutableRefObject<OnLoadingComplete | undefined>
   setBlurComplete: (b: boolean) => void
   setShowAltText: (b: boolean) => void
+  setLoadedSrc?: (src: string) => void
   sizesInput: string | undefined
 }
 
@@ -59,8 +64,14 @@ function handleLoading(
   onLoadingCompleteRef: React.MutableRefObject<OnLoadingComplete | undefined>,
   setBlurComplete: (b: boolean) => void,
   unoptimized: boolean,
-  sizesInput: string | undefined
+  sizesInput: string | undefined,
+  setLoadedSrc?: (src: string) => void
 ) {
+  // Remember which candidate the img loaded, so that a re-render that still
+  // offers it (e.g. a `sizes` change) doesn't emit another preload.
+  if (setLoadedSrc && img?.naturalWidth && img.srcset && img.currentSrc) {
+    setLoadedSrc(img.currentSrc)
+  }
   const src = img?.src
   if (!img || img['data-loaded-src'] === src) {
     return
@@ -179,7 +190,10 @@ function handleLoading(
 function getDynamicProps(
   fetchPriority?: string
 ): Record<string, string | undefined> {
-  if (Boolean(use)) {
+  // Read `use` off the default export instead of importing it by name: with
+  // React 18, which has no `use` export, a named import fails the build in
+  // bundlers that treat missing ESM exports as errors (for example Rspack).
+  if (Boolean(React.use)) {
     // In React 19.0.0 or newer, we must use camelCase
     // prop to avoid "Warning: Invalid DOM property".
     // See https://github.com/facebook/react/pull/25927
@@ -219,6 +233,7 @@ const ImageElement = forwardRef<HTMLImageElement | null, ImageElementProps>(
       onLoadingCompleteRef,
       setBlurComplete,
       setShowAltText,
+      setLoadedSrc,
       sizesInput,
       onLoad,
       onError,
@@ -263,7 +278,8 @@ const ImageElement = forwardRef<HTMLImageElement | null, ImageElementProps>(
             onLoadingCompleteRef,
             setBlurComplete,
             unoptimized,
-            sizesInput
+            sizesInput,
+            setLoadedSrc
           )
         }
         didInsertRef.current = true
@@ -276,6 +292,7 @@ const ImageElement = forwardRef<HTMLImageElement | null, ImageElementProps>(
       onError,
       unoptimized,
       sizesInput,
+      setLoadedSrc,
     ])
 
     const ref = useMergedRef(forwardedRef, insertedImgRef)
@@ -316,7 +333,8 @@ const ImageElement = forwardRef<HTMLImageElement | null, ImageElementProps>(
             onLoadingCompleteRef,
             setBlurComplete,
             unoptimized,
-            sizesInput
+            sizesInput,
+            setLoadedSrc
           )
         }}
         onError={(event) => {
@@ -334,6 +352,33 @@ const ImageElement = forwardRef<HTMLImageElement | null, ImageElementProps>(
     )
   }
 )
+
+/**
+ * Whether `loadedSrc` (an absolute `img.currentSrc`) is one of the candidate
+ * URLs in `srcSet`. In that case the img is already showing an image from this
+ * set and selects any further candidate itself, so no new preload is emitted:
+ * a preload for a smaller candidate can be fetched without ever being used,
+ * and a larger one is fetched by the img when the update commits.
+ */
+function isLoadedCandidate(
+  loadedSrc: string | null,
+  srcSet: string | undefined
+): boolean {
+  if (!loadedSrc || !srcSet) {
+    return false
+  }
+  // `generateImgAttrs` joins `<url> <descriptor>` candidates with ', '. If a
+  // custom loader's URL doesn't split cleanly, nothing matches and the
+  // preload is emitted as before.
+  return srcSet.split(', ').some((candidate) => {
+    const url = candidate.slice(0, candidate.lastIndexOf(' '))
+    try {
+      return new URL(url, document.baseURI).href === loadedSrc
+    } catch {
+      return false
+    }
+  })
+}
 
 function ImagePreload({
   isAppRouter,
@@ -406,12 +451,19 @@ export const Image = forwardRef<HTMLImageElement | null, ImageProps>(
 
     const [blurComplete, setBlurComplete] = useState(false)
     const [showAltText, setShowAltText] = useState(false)
+    // The candidate URL the img loaded. Only set on the client, after load.
+    const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
     const { props: imgAttributes, meta: imgMeta } = getImgProps(props, {
       defaultLoader,
       imgConf: config,
       blurComplete,
       showAltText,
     })
+    // Parses the srcset URLs, so only redo it when one of them changes.
+    const loadedCandidate = useMemo(
+      () => isLoadedCandidate(loadedSrc, imgAttributes.srcSet),
+      [loadedSrc, imgAttributes.srcSet]
+    )
 
     return (
       <>
@@ -425,11 +477,12 @@ export const Image = forwardRef<HTMLImageElement | null, ImageProps>(
             onLoadingCompleteRef={onLoadingCompleteRef}
             setBlurComplete={setBlurComplete}
             setShowAltText={setShowAltText}
+            setLoadedSrc={imgMeta.preload ? setLoadedSrc : undefined}
             sizesInput={props.sizes}
             ref={forwardedRef}
           />
         }
-        {imgMeta.preload ? (
+        {imgMeta.preload && !loadedCandidate ? (
           <ImagePreload
             isAppRouter={isAppRouter}
             imgAttributes={imgAttributes}

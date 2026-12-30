@@ -14,7 +14,10 @@ use turbo_tasks::{
     debug::ValueDebugFormat,
 };
 use turbopack_core::{
-    chunk::{ChunkableModule, ChunkingContext, ModuleChunkItemIdExt, ModuleId, NamedAsyncGroup},
+    chunk::{
+        ChunkableModule, ChunkingContext, ModuleChunkItemIdExt, ModuleId, NamedAsyncGroup,
+        worker_type::WorkerType,
+    },
     issue::{
         IssueExt, IssueSeverity, StyledString, code_gen::CodeGenerationIssue,
         module::emit_unknown_module_type_error,
@@ -95,6 +98,7 @@ pub(crate) enum PatternMapping {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Encode, Decode)]
 pub(crate) enum ResolveType {
     AsyncChunkLoader(Option<NamedAsyncGroup>),
+    WorkerLoader(WorkerType),
     ChunkItem,
 }
 
@@ -427,6 +431,16 @@ async fn to_single_pattern_mapping(
             ResolveType::AsyncChunkLoader(group) => {
                 let ident =
                     chunking_context.async_loader_chunk_item_ident(*chunkable, group.clone());
+                let loader_id = chunking_context
+                    .chunk_item_id_strategy()
+                    .await?
+                    .get_id_from_ident(ident)
+                    .await?;
+                return Ok(SinglePatternMapping::ModuleLoader(loader_id));
+            }
+            ResolveType::WorkerLoader(worker_type) => {
+                let ident =
+                    chunking_context.worker_loader_chunk_item_ident(*chunkable, worker_type);
                 let loader_id = chunking_context
                     .chunk_item_id_strategy()
                     .await?

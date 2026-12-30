@@ -47,6 +47,7 @@ pub struct BrowserRuntimeOptions {
     pub external_runtime: ExternalRuntime,
     pub entry_root_export: Option<RcStr>,
     pub support_component_chunks: bool,
+    pub support_module_federation: bool,
     pub bootstrap_metadata_attribute: Option<RcStr>,
 }
 
@@ -84,6 +85,8 @@ pub async fn get_browser_runtime_code(
     chunk_loading: Vc<ChunkLoading>,
     options: Vc<BrowserRuntimeOptions>,
 ) -> Result<Vc<Code>> {
+    let options = options.await?;
+    let support_module_federation = options.support_module_federation;
     let asset_context = *asset_context;
     let environment = asset_context.compile_time_info().environment();
 
@@ -136,6 +139,10 @@ pub async fn get_browser_runtime_code(
             panic!("This configuration is not supported in the browser runtime")
         }
     };
+    // Do not rely on the JS minifier to remove the unreferenced loader and its helpers.
+    if support_module_federation && matches!(chunk_loading, ChunkLoading::Dom) {
+        runtime_backend_code.push("browser/runtime/dom/external-script-loader.ts");
+    }
 
     let mut code: CodeBuilder = CodeBuilder::new(false, source_map_generation_options);
     let relative_root_path = output_root_to_root_path;
@@ -191,6 +198,7 @@ pub async fn get_browser_runtime_code(
                 var RELATIVE_ROOT_PATH = {};
                 var RUNTIME_PUBLIC_PATH = {};
                 const SUPPORT_COMPONENT_CHUNKS = {};
+                const SUPPORT_MODULE_FEDERATION = {};
             "#,
         StringifyJs(&chunk_loading_global),
         StringifyJs(chunk_base_path),
@@ -198,6 +206,7 @@ pub async fn get_browser_runtime_code(
         StringifyJs(relative_root_path.as_str()),
         StringifyJs(chunk_base_path),
         support_component_chunks,
+        support_module_federation,
     )?;
 
     if matches!(runtime_type, RuntimeType::Development) {
@@ -289,6 +298,12 @@ pub async fn get_browser_runtime_code(
     )?;
 
     code.push_code(&*shared_runtime_utils_code.await?)?;
+    if support_module_federation {
+        code.push_code(
+            &*embed_static_code(asset_context, rcstr!("shared/runtime/module-federation.ts"))
+                .await?,
+        )?;
+    }
     if include_async_module_runtime {
         code.push_code(
             &*embed_static_code(asset_context, rcstr!("shared/runtime/async-module.ts")).await?,
@@ -296,6 +311,15 @@ pub async fn get_browser_runtime_code(
     }
     for runtime_code in runtime_base_code {
         code.push_code(&*embed_static_code(asset_context, runtime_code.into()).await?)?;
+    }
+    if support_module_federation {
+        code.push_code(
+            &*embed_static_code(
+                asset_context,
+                rcstr!("browser/runtime/base/module-federation.ts"),
+            )
+            .await?,
+        )?;
     }
 
     let external_runtime = if *environment.supports_commonjs_externals().await? {

@@ -263,10 +263,10 @@ impl CachedExternalModule {
                         writeln!(code, "var mod = yield* (function*() {{")?;
                     }
 
-                    // First check if variable already exists (avoid redundant loading)
+                    // Skip loading when another mechanism already installed the global.
                     writeln!(
                         code,
-                        "  if (typeof globalThis[{}] !== 'undefined') {{",
+                        "  if (Object.prototype.hasOwnProperty.call(globalThis, {})) {{",
                         StringifyJs(variable_name)
                     )?;
                     writeln!(

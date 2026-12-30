@@ -4,8 +4,8 @@ use anyhow::Result;
 use rustc_hash::FxHashSet;
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{
-    Completion, FxIndexMap, OrderedAutoMap, OrderedAutoSet, ResolvedVc, State, TryJoinIterExt,
-    ValueToStringRef, Vc, fxindexset,
+    Completion, FxIndexMap, OrderedAutoMap, OrderedAutoSet, ResolvedVc, TransientState,
+    TryJoinIterExt, ValueToStringRef, Vc, fxindexset,
 };
 use turbo_tasks_fs::FileSystemPath;
 use turbopack_core::{
@@ -23,7 +23,7 @@ use crate::source::{
 #[turbo_tasks::value(transparent)]
 struct OutputAssetsMap(OrderedAutoMap<RcStr, ResolvedVc<Box<dyn OutputAsset>>>);
 
-type ExpandedPaths = State<FxHashSet<RcStr>>;
+type ExpandedPaths = TransientState<FxHashSet<RcStr>>;
 
 #[turbo_tasks::value(serialization = "skip", evict = "never")]
 struct ExpandedState {
@@ -42,7 +42,7 @@ fn expanded_state(
 ) -> Vc<ExpandedState> {
     let _ = (root_path, root_asset);
     ExpandedState {
-        paths: State::new(FxHashSet::default()),
+        paths: TransientState::new(FxHashSet::default()),
     }
     .cell()
 }
@@ -86,7 +86,8 @@ impl AssetGraphContentSource {
         }))
     }
 
-    #[turbo_tasks::function]
+    // `session_dependent` because it reads the `TransientState`, which is lost with the session.
+    #[turbo_tasks::function(session_dependent)]
     async fn all_assets_map(&self) -> Result<Vc<OutputAssetsMap>> {
         let expanded = if let Some(expanded) = self.expanded {
             Some(expanded.await?)
@@ -322,7 +323,7 @@ impl Introspectable for AssetGraphContentSource {
         Ok(Vc::cell(self.root_path.to_string_ref().await?))
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(session_dependent)]
     async fn details(&self) -> Result<Vc<RcStr>> {
         Ok(Vc::cell(if let Some(expanded) = &self.expanded {
             format!("{} assets expanded", expanded.await?.paths.get().len()).into()
