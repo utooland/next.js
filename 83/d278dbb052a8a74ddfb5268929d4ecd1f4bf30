@@ -1,0 +1,101 @@
+Cargo.lock
+  s_15cd6b5c48b741::t_f5b738f93cb510 9448
+turbopack/crates/turbo-tasks-backend/src/database/key_value_database.rs
+  s_15cd6b5c48b741::t_0f16062a018863 3
+turbopack/crates/turbo-tasks-fs/Cargo.toml
+  s_15cd6b5c48b741::t_aa6d3c13e1d7d7 64
+turbopack/crates/turbo-tasks-fs/src/completion_with_timestamps.rs
+  s_15cd6b5c48b741::t_d2820ed7ced501 162-174
+turbopack/crates/turbo-tasks-fs/src/disk.rs
+  s_15cd6b5c48b741::t_58f6e926e41d93 54,1128-1133,1822,1832
+turbopack/crates/turbo-tasks-fs/src/lib.rs
+  s_15cd6b5c48b741::t_fe6a202d37d04a 60-61
+turbopack/crates/turbo-tasks-fs/src/watcher/fs_api.rs
+  s_49afb26ebb3ddd::t_c5806fc616e6cb 35,89
+turbopack/crates/turbo-tasks/src/parallel.rs
+  s_15cd6b5c48b741::t_68e84dff2d858c 36
+turbopack/crates/turbopack-browser/src/ecmascript/evaluate/chunk.rs
+  s_15cd6b5c48b741::t_f7ee918ede6d4e 30,204-206,213
+turbopack/crates/turbopack-browser/src/ecmascript/worker.rs
+  s_15cd6b5c48b741::t_3c3e29453fe8e9 323-324,326
+turbopack/crates/turbopack-core/src/chunk/availability_info.rs
+  s_15cd6b5c48b741::t_e7197d774d81f1 144,204
+turbopack/crates/turbopack-core/src/chunk/chunk_group.rs
+  s_15cd6b5c48b741::t_3d76ffd16ec97d 286-290
+turbopack/crates/turbopack-core/src/environment.rs
+  s_15cd6b5c48b741::t_667cf35da6cee2 484-485
+turbopack/crates/turbopack-core/src/module_graph/chunk_group_info.rs
+  s_15cd6b5c48b741::t_ac3e19f85807e0 343-350,365,2184,2192-2193,2299-2300,2354
+turbopack/crates/turbopack-css/src/module_asset.rs
+  s_15cd6b5c48b741::t_4e1e0ceee910ef 10,29
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/base/dev-base.ts
+  s_15cd6b5c48b741::t_f026c9a7607298 626
+turbopack/crates/turbopack-ecmascript-runtime/js/src/browser/runtime/dom/runtime-backend-dom.ts
+  s_15cd6b5c48b741::t_b4aac06c1383f8 46,50,52-55,57,346-353,396,398,429
+turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs
+  s_15cd6b5c48b741::t_572ee900757ec8 60,68
+turbopack/crates/turbopack-ecmascript/js/src/worker/browser/createWorker.ts
+  s_15cd6b5c48b741::t_069e856f4cbc09 56,99,124,162
+turbopack/crates/turbopack-ecmascript/src/analyzer/imports.rs
+  s_15cd6b5c48b741::t_f9c1cf5c75bbd1 2256-2260
+turbopack/crates/turbopack-ecmascript/src/emit_options.rs
+  s_15cd6b5c48b741::t_381199c4100f9e 111-118,162,165,167,178-184
+turbopack/crates/turbopack-ecmascript/src/references/esm/export.rs
+  s_15cd6b5c48b741::t_22c6f9f2b63ab5 1543-1550
+turbopack/crates/turbopack-ecmascript/src/references/external_module.rs
+  s_15cd6b5c48b741::t_325cf92345bed9 289
+turbopack/crates/turbopack-ecmascript/src/references/pattern_mapping.rs
+  s_15cd6b5c48b741::t_ff2efc8e6f8075 443
+turbopack/crates/turbopack-ecmascript/src/runtime_functions.rs
+  s_15cd6b5c48b741::t_869c2b9ed4b2bd 112
+turbopack/crates/turbopack-ecmascript/src/worker_chunk/module.rs
+  s_15cd6b5c48b741::t_1968a245201440 9-10,29,85-119,432-437
+turbopack/crates/turbopack-node/js/src/transforms/webpack-loaders.ts
+  s_15cd6b5c48b741::t_79bd3701b6af93 1-4,264-281
+turbopack/crates/turbopack-node/js/src/web_worker/evaluate.ts
+  s_15cd6b5c48b741::t_3a3dc7cf81ae79 70-72
+turbopack/crates/turbopack-node/src/idle_heap_queue.rs
+  s_15cd6b5c48b741::t_2063149d0bbe0b 67
+turbopack/crates/turbopack-node/src/process_pool/mod.rs
+  s_15cd6b5c48b741::t_41a568c6aec35c 796-811,813-814
+turbopack/crates/turbopack-node/src/transforms/postcss.rs
+  s_15cd6b5c48b741::t_53223291b954cc 735
+turbopack/crates/turbopack-node/src/transforms/webpack.rs
+  s_15cd6b5c48b741::t_4a01426f7174f8 25,30,1345,1506
+turbopack/crates/turbopack-node/src/worker_permits.rs
+  s_15cd6b5c48b741::t_5b8040eb60d708 65,71-84,90-98,100,112-117
+turbopack/crates/turbopack-node/src/worker_pool/mod.rs
+  s_15cd6b5c48b741::t_a924011bb06622 46-47
+turbopack/crates/turbopack-node/src/worker_pool/web_worker.rs
+  s_15cd6b5c48b741::t_8501f550b1481d 4-13,17,29-34,37-53,57,62-65,95-96,109,111-113,115,118-130,133-134,164,171,173-176,191-194
+turbopack/crates/turbopack-node/src/worker_pool/worker_thread.rs
+  s_15cd6b5c48b741::t_a76869e72a915a 112,126
+turbopack/crates/turbopack/src/lib.rs
+  s_15cd6b5c48b741::t_e9d5cd2a1bef20 325
+turbopack/crates/turbopack/src/module_options/mod.rs
+  s_15cd6b5c48b741::t_8871a2505912b3 994,1128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "83d278dbb052a8a74ddfb5268929d4ecd1f4bf30",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    },
+    "s_49afb26ebb3ddd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c50e-22ad-7d70-af92-9b5856351f5b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}
