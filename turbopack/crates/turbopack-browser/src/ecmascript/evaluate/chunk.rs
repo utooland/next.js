@@ -27,7 +27,7 @@ use turbopack_ecmascript::{
     emit_options::EcmascriptEmitOptions,
     minify::minify,
     utils::StringifyJs,
-    worker_chunk::{WorkerType, module::WorkerLoaderModule},
+    worker_chunk::module::manifest_workers,
 };
 use turbopack_ecmascript_runtime::{ExternalRuntime, RuntimeType, browser_runtime_options};
 
@@ -201,29 +201,19 @@ impl EcmascriptBrowserEvaluateChunk {
             .collect();
 
         let mut worker_chunks_data = if this.include_worker_manifest {
-            this.module_graph
-                .await?
-                .iter_reachable_modules()?
-                .filter_map(ResolvedVc::try_downcast_type::<WorkerLoaderModule>)
+            let graph = this.module_graph.await?;
+            manifest_workers(&graph, graph.all_chunk_group_entry_modules())?
+                .into_iter()
                 .map(async |worker_loader| {
-                    if matches!(
-                        worker_loader.await?.worker_type,
-                        WorkerType::NodeWorkerThread
-                    ) {
-                        return Ok(None);
-                    }
                     let chunking_context = Vc::upcast(*this.chunking_context);
                     let id = worker_loader.chunk_item_id(chunking_context).await?;
                     let chunks_data = worker_loader
                         .chunks_data(chunking_context, *this.module_graph)
                         .await?;
-                    Ok(Some((id, chunks_data.iter().try_join().await?)))
+                    Ok((id, chunks_data.iter().try_join().await?))
                 })
                 .try_join()
                 .await?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -386,6 +376,7 @@ impl EcmascriptBrowserEvaluateChunk {
                             external_runtime,
                             this.chunking_context.entry_root_export().owned().await?,
                             *this.chunking_context.generate_component_chunks().await?,
+                            *this.chunking_context.support_module_federation().await?,
                             this.chunking_context
                                 .bootstrap_metadata_attribute()
                                 .owned()
@@ -417,7 +408,7 @@ impl EcmascriptBrowserEvaluateChunk {
 
         let ecma_opts =
             EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
-        if let Some(ref swc_opts) = ecma_opts.swc_minify_options {
+        if let Some(ref swc_opts) = ecma_opts.standalone_minify_options {
             code = minify(
                 code,
                 this.chunking_context

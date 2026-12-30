@@ -19,12 +19,22 @@ use turbopack_core::chunk::{ChunkingContext, EmitOption, chunking_context::find_
 /// When no `EcmascriptEmitOptions` is present in the chunking context's emit options,
 /// callers should use `EcmascriptEmitOptions::default()` (no minification, indent enabled,
 /// merged module comments enabled).
+///
+/// Minification is configured separately for the two kinds of emitted code:
+/// - `chunk_item_minify_options` minifies each chunk item (module factory) on its own before the
+///   chunk is assembled. Per-item results are cached per chunk item.
+/// - `standalone_minify_options` minifies generated assets that aren't made of chunk items (runtime
+///   chunks, evaluate chunks, worker bootstrap code).
 #[turbo_tasks::value(shared, serialization = "skip", eq = "manual")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct EcmascriptEmitOptions {
-    /// Full SWC minify options. `None` means no minification.
+    /// SWC minify options for each chunk item. `None` means chunk items aren't minified.
     #[turbo_tasks(unsafe_ignore)] // holds no `Vc`
-    pub swc_minify_options: Option<SwcMinifyOptions>,
+    pub chunk_item_minify_options: Option<SwcMinifyOptions>,
+    /// SWC minify options for standalone assets that aren't made of chunk items. `None` means
+    /// they aren't minified.
+    #[turbo_tasks(unsafe_ignore)] // holds no `Vc`
+    pub standalone_minify_options: Option<SwcMinifyOptions>,
     /// Whether to indent JS output (pretty-print).
     pub indent: bool,
     /// Whether to emit `// MERGED MODULE: ...` comments in scope-hoisted output.
@@ -35,7 +45,8 @@ pub struct EcmascriptEmitOptions {
 
 /// The options used when a chunking context doesn't provide `EcmascriptEmitOptions`.
 static DEFAULT: EcmascriptEmitOptions = EcmascriptEmitOptions {
-    swc_minify_options: None,
+    chunk_item_minify_options: None,
+    standalone_minify_options: None,
     indent: true,
     merged_module_comments: true,
     minify_whole_chunk: false,
@@ -49,6 +60,30 @@ impl Default for EcmascriptEmitOptions {
 
 #[turbo_tasks::value_impl]
 impl EmitOption for EcmascriptEmitOptions {}
+
+/// The chunk item minify options of an [`EcmascriptEmitOptions`], in a cell of their own.
+///
+/// Per-item minification tasks take this cell as input instead of the whole emit options, so
+/// changing other emit options doesn't invalidate cached per-item results.
+#[turbo_tasks::value(shared, serialization = "skip", eq = "manual")]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ChunkItemMinifyOptions {
+    #[turbo_tasks(unsafe_ignore)] // holds no `Vc`
+    pub options: Option<SwcMinifyOptions>,
+}
+
+#[turbo_tasks::value_impl]
+impl EcmascriptEmitOptions {
+    /// Projects the chunk item minify options into their own cell. See
+    /// [`ChunkItemMinifyOptions`].
+    #[turbo_tasks::function]
+    pub fn chunk_item_minify(&self) -> Vc<ChunkItemMinifyOptions> {
+        ChunkItemMinifyOptions {
+            options: self.chunk_item_minify_options.clone(),
+        }
+        .cell()
+    }
+}
 
 /// Builder for `EcmascriptEmitOptions`.
 pub struct EcmascriptEmitOptionsBuilder {
@@ -73,12 +108,14 @@ impl EcmascriptEmitOptions {
         let Some(options) = find_emit_option::<Self>(chunking_context.emit_options()).await? else {
             return Ok(None);
         };
-        let compresses_with_arrows = options
-            .await?
-            .swc_minify_options
-            .as_ref()
-            .and_then(|options| options.compress.as_ref())
-            .is_some_and(|compress| compress.arrows);
+        let value = options.await?;
+        let compresses_with_arrows = [
+            &value.chunk_item_minify_options,
+            &value.standalone_minify_options,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|opts| opts.compress.as_ref().is_some_and(|c| c.arrows));
         // SWC can introduce arrow functions when compressing code already lowered to ES5.
         if compresses_with_arrows
             && !*chunking_context
@@ -122,12 +159,12 @@ impl EcmascriptEmitOptions {
     /// bytes without changing any module's own hash.
     pub fn deterministic_hash(&self) -> u64 {
         let mut hasher = Xxh3StdHasher(Xxh3Hash64Hasher::new());
-        // Preserve the legacy hash for whole-chunk and unminified output.
-        self.swc_minify_options.hash(&mut hasher);
+        self.standalone_minify_options.hash(&mut hasher);
         self.indent.hash(&mut hasher);
         self.merged_module_comments.hash(&mut hasher);
-        if self.swc_minify_options.is_some() && !self.minify_whole_chunk {
+        if !self.minify_whole_chunk && self.chunk_item_minify_options.is_some() {
             hasher.write_u8(1);
+            self.chunk_item_minify_options.hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -138,10 +175,13 @@ async fn without_compression_arrows(
     options: Vc<EcmascriptEmitOptions>,
 ) -> Result<Vc<EcmascriptEmitOptions>> {
     let mut options = options.owned().await?;
-    if let Some(compress) = options
-        .swc_minify_options
-        .as_mut()
-        .and_then(|options| options.compress.as_mut())
+    for compress in [
+        &mut options.chunk_item_minify_options,
+        &mut options.standalone_minify_options,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|opts| opts.compress.as_mut())
     {
         compress.arrows = false;
     }
@@ -213,23 +253,45 @@ impl Hasher for Xxh3StdHasher {
     }
 }
 
+/// Adapts minify options for use on a single chunk item.
+///
+/// Char-frequency mangling orders mangled names by the character frequency of the code being
+/// minified. Per item, that order differs from factory to factory, which hurts gzip across the
+/// chunk. A fixed order keeps names consistent between factories. (Char-frequency mangling was
+/// also seen to break React's generated stack traces.)
+fn for_chunk_items(mut options: SwcMinifyOptions) -> SwcMinifyOptions {
+    if let Some(mangle) = &mut options.mangle {
+        mangle.disable_char_freq = true;
+    }
+    options
+}
+
 impl EcmascriptEmitOptionsBuilder {
-    /// Common settings applied by all minification presets.
-    fn apply_minify_defaults(&mut self) {
+    /// Applies a minification preset: `options` for standalone assets, the same options adapted
+    /// for chunk items (see [`for_chunk_items`]), and the settings shared by all presets.
+    fn apply_minify_preset(&mut self, options: SwcMinifyOptions) {
+        self.options.chunk_item_minify_options = Some(for_chunk_items(options.clone()));
+        self.options.standalone_minify_options = Some(options);
         self.options.indent = false;
         self.options.merged_module_comments = false;
     }
 
-    /// Set full SWC minify options directly.
-    pub fn swc_minify_options(mut self, opts: SwcMinifyOptions) -> Self {
-        self.options.swc_minify_options = Some(opts);
+    /// Set the SWC minify options for each chunk item, used as given.
+    pub fn chunk_item_minify_options(mut self, opts: Option<SwcMinifyOptions>) -> Self {
+        self.options.chunk_item_minify_options = opts;
         self
     }
 
-    /// Preset: minify with optimal-size mangling (char-freq enabled).
+    /// Set the SWC minify options for standalone assets (runtime, evaluate and worker code).
+    pub fn standalone_minify_options(mut self, opts: Option<SwcMinifyOptions>) -> Self {
+        self.options.standalone_minify_options = opts;
+        self
+    }
+
+    /// Preset: minify with optimal-size mangling (char-freq enabled for standalone assets).
     /// Disables indent and merged module comments.
     pub fn preset_minify_optimal_size(mut self) -> Self {
-        self.options.swc_minify_options = Some(SwcMinifyOptions {
+        self.apply_minify_preset(SwcMinifyOptions {
             compress: Some(CompressOptions {
                 // Only run 2 passes, this is a tradeoff between performance and compression size.
                 // Default is 3 passes.
@@ -242,7 +304,6 @@ impl EcmascriptEmitOptionsBuilder {
             }),
             ..Default::default()
         });
-        self.apply_minify_defaults();
         self
     }
 
@@ -250,7 +311,7 @@ impl EcmascriptEmitOptionsBuilder {
     /// For React SSR contexts that need stable function names across renders.
     /// Disables indent and merged module comments.
     pub fn preset_minify_deterministic(mut self) -> Self {
-        self.options.swc_minify_options = Some(SwcMinifyOptions {
+        self.apply_minify_preset(SwcMinifyOptions {
             compress: Some(CompressOptions {
                 // Only run 2 passes, this is a tradeoff between performance and compression size.
                 // Default is 3 passes.
@@ -264,7 +325,6 @@ impl EcmascriptEmitOptionsBuilder {
             }),
             ..Default::default()
         });
-        self.apply_minify_defaults();
         self
     }
 
@@ -272,7 +332,7 @@ impl EcmascriptEmitOptionsBuilder {
     /// Keeps class names and function names.
     /// Disables indent and merged module comments.
     pub fn preset_minify_no_mangle(mut self) -> Self {
-        self.options.swc_minify_options = Some(SwcMinifyOptions {
+        self.apply_minify_preset(SwcMinifyOptions {
             compress: Some(CompressOptions {
                 // Only run 2 passes, this is a tradeoff between performance and compression size.
                 // Default is 3 passes.
@@ -284,7 +344,6 @@ impl EcmascriptEmitOptionsBuilder {
             mangle: None,
             ..Default::default()
         });
-        self.apply_minify_defaults();
         self
     }
 

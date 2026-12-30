@@ -32,6 +32,7 @@ pub(crate) trait DiskFileSystemWatcherApi: Send + Sync + 'static {
     );
     /// Returns whether the given absolute/system path falls inside any exact root-relative
     /// `denied_paths` prefix configured on this filesystem.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
     fn is_sys_path_denied(&self, _path: &Path) -> bool {
         false
     }
@@ -85,6 +86,7 @@ impl DiskFileSystemWatcherApi for DiskFileSystemInner {
         self.invalidate_with_reason(reason);
     }
 
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
     fn is_sys_path_denied(&self, path: &Path) -> bool {
         if self.denied_paths.is_empty() {
             return false;

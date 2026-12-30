@@ -1,5 +1,6 @@
 // Embedded worker-runtime helper. This file is bundled as a regular module and
-// `__turbopack_require__`d by the generated web-worker loader code.
+// `__turbopack_require__`d by the module containing the worker call. That module
+// passes this helper's default export to its generated web-worker loader.
 //
 // The chunk-URL builder, the chunk base path and the asset suffix are read from
 // the shared `__turbopack_chunk_relative_url__` / `__turbopack_chunk_base_path__`
@@ -15,6 +16,9 @@ declare const __turbopack_chunk_relative_url__: (
 
 declare const __turbopack_chunk_base_path__: string
 declare const __turbopack_chunk_asset_suffix__: string
+
+// Paths of the JS chunks whose module factories are installed in this runtime.
+declare const __turbopack_get_loaded_js_chunk_paths__: () => string[]
 
 declare const _TURBOPACK_WORKER_FORWARDED_GLOBALS_: string[]
 declare const _TURBOPACK_WORKER_BASE_PATH_: string | null
@@ -35,7 +39,9 @@ declare const __turbopack_worker_chunks__: Map<WorkerId, WorkerChunkData[]>
  * which module chunks to load and which module to run as the entry point.
  *
  * The params are a JSON array of the following structure:
- * `[TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH, ...workerForwardedGlobals values, workerRegistry?]`
+ * `[PRELOAD_CHUNK_URLS, TURBOPACK_NEXT_CHUNK_URLS, ASSET_SUFFIX, WORKER_CHUNK_BASE_PATH, ...workerForwardedGlobals values, workerRegistry?]`
+ *
+ * `PRELOAD_CHUNK_URLS` comes first because it is loaded first.
  *
  * @param WorkerConstructor The Worker or SharedWorker constructor
  * @param entrypoint path to the worker entrypoint chunk
@@ -47,7 +53,7 @@ function createWorker(
   WorkerConstructor: WorkerConstructor,
   entrypoint: string,
   moduleChunks: WorkerChunkData[],
-  workerIds: WorkerId[],
+  workerIds: WorkerId[] | undefined,
   workerOptions?: object
 ): Worker {
   const isSharedWorker = WorkerConstructor.name === 'SharedWorker'
@@ -59,15 +65,52 @@ function createWorker(
   const workerBasePath =
     _TURBOPACK_WORKER_BASE_PATH_ ?? __turbopack_chunk_base_path__
 
-  const chunkUrls = moduleChunks
-    .map((chunk) =>
-      __turbopack_chunk_relative_url__(
-        typeof chunk === 'string' ? chunk : chunk.path,
-        workerBasePath
-      )
+  // The worker's own chunks. Kept in their original order (and reversed the
+  // same way as before) so the shared runtime chunk — emitted last by
+  // `evaluated_chunk_group` — ends up first and the bootstrap can `shift()` it
+  // off to load it after everything else.
+  const workerChunkPaths = moduleChunks.map((chunk) =>
+    typeof chunk === 'string' ? chunk : chunk.path
+  )
+  const workerChunkSet = new Set(workerChunkPaths)
+
+  // Only a dedicated worker created by another worker inherits availability. A
+  // worker created by a page has a self-contained chunk group and must not
+  // import all the page's JS chunks. Workers have no `document`, including
+  // shared workers. Nested workers re-import their parent's JS chunks because
+  // module factories cannot be transferred across realms.
+  //
+  // A SharedWorker never gets a preload list: its instance is identified by its
+  // URL (which carries these params), and any creator with the same URL attaches
+  // to it, so the URL must not depend on what the creator has loaded. Its chunk
+  // group is always self-contained instead.
+  //
+  // These must be registered *before* the worker's own chunks: the worker's
+  // evaluate chunk instantiates the entry module, whose factory may live in one
+  // of these chunks.
+  //
+  // A worker loader has the same module id in every chunk group (its ident
+  // excludes availability info) but a different chunk list per group. The
+  // runtime keeps the first factory registered for an id, so the preloaded
+  // (parent's) copy wins. That is still correct: it was pruned against modules
+  // the parent had loaded, and all of those are forwarded again by this list.
+  // They travel in their own params slot — first, since they load first.
+  const preloadChunkPaths = (
+    !workerIds && !isSharedWorker && typeof importScripts !== 'undefined'
+      ? __turbopack_get_loaded_js_chunk_paths__()
+      : []
+  ).filter((chunkPath) => !workerChunkSet.has(chunkPath))
+
+  const chunkUrls = workerChunkPaths
+    .map((chunkPath) =>
+      __turbopack_chunk_relative_url__(chunkPath, workerBasePath)
     )
     .reverse()
+  const preloadUrls = preloadChunkPaths.map((chunkPath) =>
+    __turbopack_chunk_relative_url__(chunkPath, workerBasePath)
+  )
   const params: unknown[] = [
+    preloadUrls,
     chunkUrls,
     __turbopack_chunk_asset_suffix__,
     workerBasePath,
@@ -78,7 +121,7 @@ function createWorker(
   }
   // Forward only reachable nested workers. Unrelated worker changes must not
   // change this URL and split a SharedWorker's shared instance.
-  if (workerIds.length > 0) {
+  if (workerIds && workerIds.length > 0) {
     params.push(workerIds.map((id) => [id, getWorkerChunks(id)]))
   }
 
@@ -116,7 +159,7 @@ function getWorkerChunks(workerId: WorkerId): WorkerChunkData[] {
 export default function generateCreateWorker(
   entrypoint: string,
   workerIdOrChunks: WorkerId | WorkerChunkData[],
-  workerIds: WorkerId[] = []
+  workerIds?: WorkerId[]
 ) {
   return (
     WorkerConstructor: { new (url: URL, options?: object): Worker },

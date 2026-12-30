@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use browserslist::Distrib;
-use swc_core::ecma::preset_env::{BrowserData, Version, Versions};
+use preset_env_base::{BrowserData, Versions, version::Version};
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, Vc};
 use turbo_tasks_env::ProcessEnv;
@@ -481,7 +481,8 @@ impl RuntimeVersions {
         // "opera_mobile": "34",
         // "electron": "0.36"
         let data = &self.0;
-        let supported = version_at_least!(data, chrome, 47)
+        let supported = data.ie.is_none()
+            && version_at_least!(data, chrome, 47)
             && version_at_least!(data, opera, 34)
             && version_at_least!(data, edge, 13)
             && version_at_least!(data, firefox, 43)
@@ -513,7 +514,8 @@ impl RuntimeVersions {
         // "opera_mobile": "37",
         // "electron": "1.1"
         let data = &self.0;
-        let supported = version_at_least!(data, chrome, 50)
+        let supported = data.ie.is_none()
+            && version_at_least!(data, chrome, 50)
             && version_at_least!(data, opera, 37)
             && version_at_least!(data, edge, 14)
             && version_at_least!(data, firefox, 53)
@@ -545,7 +547,8 @@ impl RuntimeVersions {
         // "electron": "1.6"
         let data = &self.0;
 
-        let supported = version_at_least!(data, chrome, 55)
+        let supported = data.ie.is_none()
+            && version_at_least!(data, chrome, 55)
             && version_at_least!(data, opera, 42)
             && version_at_least!(data, edge, 15)
             && version_at_least!(data, firefox, 52)
@@ -556,6 +559,47 @@ impl RuntimeVersions {
             && version_at_least!(data, samsung, 6)
             && version_at_least!(data, opera_mobile, 42)
             && version_at_least!(data, electron, 1, 6);
+
+        Vc::cell(supported)
+    }
+
+    /// Whether the environment supports destructuring declarations.
+    #[turbo_tasks::function]
+    pub fn supports_destructuring(&self) -> Vc<bool> {
+        // https://github.com/babel/babel/blob/b0e3517dc566880e76b5f1f4dcf7fcecba58337d/packages/babel-compat-data/data/plugins.json
+        // "chrome": "51",
+        // "opera": "38",
+        // "edge": "15",
+        // "firefox": "53",
+        // "safari": "14.1",
+        // "node": "6.5",
+        // "deno": "1",
+        // "ios": "14.5",
+        // "samsung": "5",
+        // "opera_mobile": "41",
+        // "electron": "1.2"
+        let data = &self.0;
+        // Internet Explorer never supported destructuring.
+        let supported = data.ie.is_none()
+            && data.chrome.is_none_or(|v| v.major >= 51)
+            && data.opera.is_none_or(|v| v.major >= 38)
+            && data.edge.is_none_or(|v| v.major >= 15)
+            && data.firefox.is_none_or(|v| v.major >= 53)
+            && data
+                .safari
+                .is_none_or(|v| v.major > 14 || (v.major == 14 && v.minor >= 1))
+            && data
+                .node
+                .is_none_or(|v| v.major > 6 || (v.major == 6 && v.minor >= 5))
+            && data.deno.is_none_or(|v| v.major >= 1)
+            && data
+                .ios
+                .is_none_or(|v| v.major > 14 || (v.major == 14 && v.minor >= 5))
+            && data.samsung.is_none_or(|v| v.major >= 5)
+            && data.opera_mobile.is_none_or(|v| v.major >= 41)
+            && data
+                .electron
+                .is_none_or(|v| v.major > 1 || (v.major == 1 && v.minor >= 2));
 
         Vc::cell(supported)
     }

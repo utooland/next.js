@@ -623,6 +623,7 @@ function registerChunk(registration: ChunkRegistration | RuntimeParams) {
   const factories = registration as CompressedModuleFactories
   installCompressedModuleFactories(factories, 1)
   registerChunkModules(getPathFromScript(chunk), factories, 1)
+  registerLoadedJsChunk(chunk)
   return BACKEND.registerChunk(chunk)
 }
 

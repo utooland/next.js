@@ -14,14 +14,14 @@ use crate::{
         batch::{EcmascriptChunkItemBatchGroup, EcmascriptChunkItemOrBatchWithAsyncInfo},
         batch_group_code_module_ids_and_paths, item_code_module_ids_and_paths,
     },
-    emit_options::EcmascriptEmitOptions,
+    emit_options::{ChunkItemMinifyOptions, EcmascriptEmitOptions},
     minify::minify,
 };
 
 /// How a JavaScript chunk is minified.
 pub enum ChunkMinification {
     None,
-    PerItem(ResolvedVc<EcmascriptEmitOptions>),
+    PerItem(ResolvedVc<ChunkItemMinifyOptions>),
     WholeChunk(ReadRef<EcmascriptEmitOptions>),
 }
 
@@ -34,16 +34,22 @@ impl ChunkMinification {
             return Ok(Self::None);
         };
         let value = options.await?;
-        if value.swc_minify_options.is_none() {
+        if value.minify_whole_chunk {
+            return Ok(if value.standalone_minify_options.is_some() {
+                Self::WholeChunk(value)
+            } else {
+                Self::None
+            });
+        }
+        if value.chunk_item_minify_options.is_none() {
             return Ok(Self::None);
         }
-        if value.minify_whole_chunk {
-            return Ok(Self::WholeChunk(value));
-        }
-        Ok(Self::PerItem(options.to_resolved().await?))
+        Ok(Self::PerItem(
+            options.chunk_item_minify().to_resolved().await?,
+        ))
     }
 
-    pub fn per_item(&self) -> Option<ResolvedVc<EcmascriptEmitOptions>> {
+    pub fn per_item(&self) -> Option<ResolvedVc<ChunkItemMinifyOptions>> {
         match self {
             Self::PerItem(options) => Some(*options),
             Self::None | Self::WholeChunk(_) => None,
@@ -52,7 +58,7 @@ impl ChunkMinification {
 
     pub fn finish_chunk(&self, code: Code, source_maps: bool) -> Result<Code> {
         if let Self::WholeChunk(options) = self
-            && let Some(swc_options) = &options.swc_minify_options
+            && let Some(swc_options) = &options.standalone_minify_options
         {
             return minify(code, source_maps, swc_options);
         }
@@ -64,7 +70,7 @@ impl ChunkMinification {
 /// the per-item tasks' cache keys. Whole-chunk minification sizes items before minifying.
 pub async fn chunk_item_minify_options(
     chunking_context: Vc<Box<dyn ChunkingContext>>,
-) -> Result<Option<ResolvedVc<EcmascriptEmitOptions>>> {
+) -> Result<Option<ResolvedVc<ChunkItemMinifyOptions>>> {
     Ok(ChunkMinification::for_chunking_context(chunking_context)
         .await?
         .per_item())
@@ -111,7 +117,7 @@ impl EcmascriptChunkContent {
     /// Returns the code of every chunk item, each minified on its own if `minify` asks for it.
     pub async fn chunk_item_code_module_ids_and_paths(
         &self,
-        minify: Option<Vc<EcmascriptEmitOptions>>,
+        minify: Option<Vc<ChunkItemMinifyOptions>>,
         source_maps: bool,
     ) -> Result<Vec<CodeModuleIdAndPath>> {
         // Source maps only affect the minification. Normalize the flag otherwise so it doesn't fork

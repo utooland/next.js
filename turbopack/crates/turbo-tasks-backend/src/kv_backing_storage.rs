@@ -1,3 +1,10 @@
+//! The backing storage used by [`TurboTasksBackend`](crate::TurboTasksBackend).
+//!
+//! [`TurboBackingStorage`] wraps a [`TurboKeyValueDatabase`] and provides the persistence
+//! operations the backend needs: writing snapshots, looking up persisted tasks by their task type,
+//! and restoring task data from the [`KeySpace`]s. It also handles versioned on-disk directories
+//! and invalidation of the cache (e.g. via a panic hook).
+
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::fmt::Display;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

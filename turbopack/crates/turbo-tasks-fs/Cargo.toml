@@ -61,6 +61,7 @@ url = { workspace = true }
 notify-types = { workspace = true }
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+js-sys = { version = "0.3.78" }
 tokio-fs-ext = { version = "0.7.8", features = ["opfs_offload", "opfs_watch"] }
 urlencoding = { workspace = true }
 
@@ -79,11 +80,15 @@ windows-sys = { workspace = true, features = [
   "Win32_System_SystemServices",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 criterion = { workspace = true, features = ["async_tokio"] }
 rand = { workspace = true }
 rstest = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 turbo-tasks-testing = { workspace = true }
 turbo-tasks-backend = { workspace = true }

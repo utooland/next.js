@@ -78,12 +78,8 @@ async fn ignore_late_watcher_batch() {
         let id = task.task_id();
         let (done, wait) = tokio::sync::oneshot::channel();
         turbo_tasks::spawn_thread(move || {
-            let mut set = auto_hash_map::AutoSet::default();
-            set.insert(id);
             worker.backend().invalidate_task(id, &worker);
             worker.backend().invalidate_tasks(&[id], &worker);
-            worker.backend().invalidate_tasks_set(&set, &worker);
-            worker.backend().invalidate_serialization(id, &worker);
             done.send(()).unwrap();
         });
         wait.await?;
@@ -105,7 +101,7 @@ fn create_step() -> Vc<Step> {
 
 #[turbo_tasks::function(operation, root)]
 async fn read_step(step: ResolvedVc<Step>) -> anyhow::Result<Vc<u32>> {
-    Ok(Vc::cell(*step.await?.get()))
+    Ok(Vc::cell(step.await?.get()))
 }
 
 /// A task being drained can still change persistent state. Its dependent
@@ -130,7 +126,7 @@ async fn drain_state_invalidations_before_snapshot() {
     let reopened = util::reopen_tt_with_gc(&dir);
     let result = turbo_tasks::run_once(reopened.clone(), async move {
         let step = create_step().resolve().strongly_consistent().await?;
-        assert_eq!(*step.await?.get(), 2);
+        assert_eq!(step.await?.get(), 2);
         assert_eq!(*read_step(step).read_strongly_consistent().await?, 2);
         anyhow::Ok(())
     })

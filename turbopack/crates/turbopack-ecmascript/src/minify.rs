@@ -72,10 +72,12 @@ fn minify_program(
         "Cannot minify code with incompatible source map variants"
     );
     let generate_debug_id = code.should_generate_debug_id();
+    let sources_content_donors = code.structured_section_maps().cloned().collect::<Vec<_>>();
     let source_code = BytesStr::from_utf8(code.into_source_code().into_bytes())?;
     minify_source(
         source_code,
         original_maps,
+        sources_content_donors.iter(),
         emit_source_maps,
         generate_debug_id,
         swc_minify_options,
@@ -109,6 +111,7 @@ pub fn minify_chunk_item(
     Ok(minify_source(
         source_code,
         original_maps,
+        code.structured_section_maps(),
         emit_source_maps,
         generate_debug_id,
         swc_minify_options,
@@ -143,9 +146,13 @@ enum MinifyTarget {
 /// undeclared global is used because the mangler leaves unresolved names alone.
 const CHUNK_ITEM_SENTINEL: &str = "__TURBOPACK_CHUNK_ITEM__";
 
-fn minify_source(
+/// `sources_content_donors` are the structured maps that `original_maps` were serialized from.
+/// The maps of the minified code share their `sourcesContent` instead of copying it, see
+/// [`StructuredSourceMap::share_sources_content_from`].
+fn minify_source<'a>(
     source_code: BytesStr,
     original_maps: SourceMaps<Rope>,
+    sources_content_donors: impl Iterator<Item = &'a StructuredSourceMap> + Clone,
     emit_source_maps: bool,
     generate_debug_id: bool,
     swc_minify_options: &MinifyOptions,
@@ -280,14 +287,16 @@ fn minify_source(
         src_map_buf
     };
     let mut maps = original_maps.try_map(|original_map| {
-        generate_js_source_map(
+        let mut map = generate_js_source_map(
             &*cm,
             &src_map_buf,
             Some((None, &original_map)),
             true,
             false,
             &source_map_names,
-        )
+        )?;
+        map.share_sources_content_from(sources_content_donors.clone());
+        anyhow::Ok(map)
     })?;
     if emit_source_maps && matches!(maps, SourceMaps::None) {
         maps = SourceMaps::Shared(StructuredSourceMap::from_swc_map(
@@ -629,7 +638,7 @@ mod tests {
         EcmascriptEmitOptions::builder()
             .preset_minify_optimal_size()
             .build()
-            .swc_minify_options
+            .standalone_minify_options
             .unwrap()
     }
 
@@ -637,7 +646,7 @@ mod tests {
         EcmascriptEmitOptions::builder()
             .preset_minify_deterministic()
             .build()
-            .swc_minify_options
+            .standalone_minify_options
             .unwrap()
     }
 
@@ -645,7 +654,7 @@ mod tests {
         EcmascriptEmitOptions::builder()
             .preset_minify_no_mangle()
             .build()
-            .swc_minify_options
+            .standalone_minify_options
             .unwrap()
     }
 
