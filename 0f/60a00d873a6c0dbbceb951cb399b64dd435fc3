@@ -1,0 +1,21 @@
+turbopack/crates/turbo-tasks-backend/src/backend/mod.rs
+  s_7bf7f7fc5cfc2c::t_836bde5b31e051 452,455-463,4615-4649,4728,4731
+turbopack/crates/turbo-tasks-backend/src/wasm_backing_storage.rs
+  s_7bf7f7fc5cfc2c::t_5c5fcb0d6ca345 41-53,112-118,156,158-160,520-521,526-554,585,587-588
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0f60a00d873a6c0dbbceb951cb399b64dd435fc3",
+  "prompts": {},
+  "sessions": {
+    "s_7bf7f7fc5cfc2c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac1f-0db2-7490-80dc-e385975abaea",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

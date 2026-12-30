@@ -1,0 +1,47 @@
+turbopack/crates/turbopack-core/src/chunk/chunking/style_production.rs
+  s_bd75f47a8de9f6::t_ea0d9e1c94eaef 14-16,20-33,63-105,107,111-112,114,116,165-166,193-215
+turbopack/crates/turbopack-core/src/module_graph/mod.rs
+  s_29527ad7f1a841::t_4cc4c6fc3d519d 1055-1057
+turbopack/crates/turbopack-core/src/module_graph/style_groups.rs
+  s_bd75f47a8de9f6::t_7066a31536f8a3 46-48,73-74,81-88,95-98,103,113
+turbopack/crates/turbopack-core/src/module_graph/style_groups_graph/algorithm.rs
+  s_876d054abaec02::t_b769bb20b1cb35 511-512,518,522,548
+turbopack/crates/turbopack-core/src/module_graph/style_groups_graph/mod.rs
+  s_29527ad7f1a841::t_1faeb7ea0f3694 18-19,147-148,163-167,186,296-319,323,335
+turbopack/crates/turbopack-core/src/module_graph/style_groups_graph/tests.rs
+  s_29527ad7f1a841::t_7242e728d94232 457-471,503-504
+turbopack/crates/turbopack-core/src/module_graph/style_groups_loose/mod.rs
+  s_bd75f47a8de9f6::t_36811f025ee8bf 17,20-22,50,169,222,224-228,231,236-241,243-247,252-273,277-284,287-305,308-315,323,325-330,332,334-342,356,360,495-505,553,561,564-572,574-585
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5c61a99538c64acb0f34e3ded444e6a188002e96",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    },
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    },
+    "s_bd75f47a8de9f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2824a-df30-76d2-9815-4a2486fe57a5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}
