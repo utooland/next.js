@@ -670,6 +670,26 @@ impl TaskStorage {
 // =============================================================================
 
 impl TaskStorage {
+    /// Hydrating an unordered map can change its iteration order. Only decode
+    /// a rewritten metadata record when it could be a permutation of the old one.
+    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+    pub(crate) fn same_encoded_meta(a: &[u8], b: &[u8]) -> bool {
+        fn decode(bytes: &[u8]) -> Option<TaskStorage> {
+            use bincode::de::Decoder;
+
+            let mut decoder = turbo_bincode::new_turbo_bincode_decoder(bytes);
+            let mut task = TaskStorage::new();
+            task.decode_meta(&mut decoder).ok()?;
+            decoder.reader().buffer.is_empty().then_some(task)
+        }
+
+        a == b
+            || (a.len() == b.len()
+                && decode(a)
+                    .zip(decode(b))
+                    .is_some_and(|(a, b)| a.same_decoded_meta(&b)))
+    }
+
     /// Find a lazy field by predicate (immutable).
     ///
     /// The `extract` closure should return `Some(&T)` for the matching variant,
@@ -1464,6 +1484,35 @@ mod tests {
             turbo_bincode::TURBO_BINCODE_CONFIG,
             (),
         )
+    }
+
+    #[test]
+    fn reordered_follower_counts_after_hydration_are_not_changes() {
+        fn meta(entries: &[(u32, i32)], parents: u32) -> Vec<u8> {
+            let mut task = TaskStorage::new();
+            task.set_parent_count(parents);
+            for &(id, count) in entries {
+                task.followers_mut()
+                    .insert(TaskId::try_from(id).unwrap(), count);
+            }
+            let mut bytes = turbo_bincode::TurboBincodeBuffer::new();
+            task.encode_meta(&mut turbo_bincode::new_turbo_bincode_encoder(&mut bytes))
+                .unwrap();
+            bytes.to_vec()
+        }
+
+        let first = meta(&[(1, 1), (2, 1)], 3);
+        let reordered = meta(&[(2, 1), (1, 1)], 3);
+        assert_ne!(first, reordered);
+        assert!(TaskStorage::same_encoded_meta(&first, &reordered));
+        for other in [
+            meta(&[(1, 2), (2, 1)], 3),
+            meta(&[(1, 1), (2, 1)], 4),
+            meta(&[(1, 1), (3, 1)], 3),
+        ] {
+            assert_eq!(first.len(), other.len());
+            assert!(!TaskStorage::same_encoded_meta(&first, &other));
+        }
     }
 
     #[test]

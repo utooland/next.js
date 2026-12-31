@@ -16,8 +16,7 @@ use turbo_tasks::TaskId;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use {
     crate::{
-        backend::{SpecificTaskDataCategory, storage_schema::TaskStorage},
-        backing_storage::compute_task_type_hash_from_components,
+        backend::SpecificTaskDataCategory, backing_storage::compute_task_type_hash_from_components,
         database::db_invalidation::invalidation_reasons,
     },
     smallvec::SmallVec,
@@ -27,7 +26,7 @@ use {
 };
 
 use crate::{
-    backend::TtlCounter,
+    backend::{TtlCounter, storage_schema::TaskStorage},
     backing_storage::{SnapshotItem, SnapshotMeta},
 };
 
@@ -78,10 +77,15 @@ impl Default for WasmSnapshotState {
 // Session-dependent dev tasks can be scheduled for persistence even when
 // their serialized state is identical to the hydrated entry. Compare just
 // the categories in this batch, before exporting the entire store.
-fn put_if_changed(items: &mut FxHashMap<u32, Vec<u8>>, id: u32, bytes: Box<[u8]>) -> bool {
+fn put_if_changed(
+    items: &mut FxHashMap<u32, Vec<u8>>,
+    id: u32,
+    bytes: Box<[u8]>,
+    same: impl FnOnce(&[u8], &[u8]) -> bool,
+) -> bool {
     let entry = items.entry(id);
     if let Entry::Occupied(existing) = &entry
-        && existing.get().as_slice() == bytes.as_ref()
+        && same(existing.get(), &bytes)
     {
         return false;
     }
@@ -193,13 +197,18 @@ impl WasmSnapshotStore {
                     } => {
                         let id = *task_id;
                         if let Some(meta) = meta
-                            && put_if_changed(&mut state.task_meta, id, meta)
+                            && put_if_changed(
+                                &mut state.task_meta,
+                                id,
+                                meta,
+                                TaskStorage::same_encoded_meta,
+                            )
                         {
                             meta_items += 1;
                             mutated = true;
                         }
                         if let Some(data) = data
-                            && put_if_changed(&mut state.task_data, id, data)
+                            && put_if_changed(&mut state.task_data, id, data, <[u8]>::eq)
                         {
                             data_items += 1;
                             mutated = true;
