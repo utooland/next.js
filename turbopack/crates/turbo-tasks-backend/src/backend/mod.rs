@@ -1913,6 +1913,12 @@ impl TurboTasksBackend {
         let snapshot_meta = self
             .backing_storage
             .save_snapshot(gc_roots_to_persist, task_snapshots)?;
+        // The in-memory WASM store can distinguish a re-encoded task from a
+        // real mutation, including root-only changes and deletions.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let (snapshot_meta, had_new_data) = snapshot_meta;
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        let had_new_data = true;
         span.record("snapshot_meta", display(snapshot_meta));
 
         #[cfg(feature = "print_cache_item_size")]
@@ -2030,7 +2036,7 @@ impl TurboTasksBackend {
             ]),
         )));
 
-        Ok(Some((snapshot_time, true, gc_outcome)))
+        Ok(Some((snapshot_time, had_new_data, gc_outcome)))
     }
 
     fn startup(&self, turbo_tasks: &TurboTasks<TurboTasksBackend>) {
