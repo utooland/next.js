@@ -552,6 +552,18 @@ pub(crate) async fn custom_evaluate(
     evaluate_context: impl EvaluateContext,
     affinity: Option<u64>,
 ) -> Result<Vc<Option<RcStr>>> {
+    let evaluation = custom_evaluate_inner(evaluate_context, affinity);
+    // Cancel outside the retry loop so shutdown interrupts both queued acquisitions
+    // and pending replies without retrying a worker that can no longer be created.
+    #[cfg(all(feature = "worker_pool", target_family = "wasm", target_os = "unknown"))]
+    let evaluation = crate::worker_pool::web_worker::until_shutdown(evaluation);
+    evaluation.await
+}
+
+async fn custom_evaluate_inner(
+    evaluate_context: impl EvaluateContext,
+    affinity: Option<u64>,
+) -> Result<Vc<Option<RcStr>>> {
     let cwd = evaluate_context.cwd().owned().await?;
     let args_op = evaluated_args_operation(evaluate_context.args().to_vec(), cwd);
     // Read this strongly consistent, see `evaluated_args_operation`.
