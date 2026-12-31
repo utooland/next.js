@@ -1,7 +1,7 @@
 use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tracing::info;
 use wasm_bindgen::{JsCast, prelude::*};
 
@@ -26,6 +26,28 @@ static WORKER_CHANNEL: LazyLock<(
 static PENDING_CREATIONS: LazyLock<
     std::sync::Mutex<std::collections::VecDeque<oneshot::Sender<u32>>>,
 > = LazyLock::new(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+
+// All pools share one scheduler for the lifetime of this WebAssembly instance.
+static SHUTDOWN: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+
+/// Stop evaluations before draining TurboTasks. Only call this when discarding the
+/// entire runtime, never when closing an individual dev session.
+pub fn shutdown() {
+    SHUTDOWN.send_replace(true);
+    PENDING_CREATIONS.lock().unwrap().clear();
+}
+
+pub(crate) async fn until_shutdown<T>(
+    evaluation: impl Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let mut shutdown = SHUTDOWN.subscribe();
+    tokio::select! {
+        // A released worker permit and shutdown can wake the same waiter.
+        biased;
+        _ = shutdown.wait_for(|&stopped| stopped) => anyhow::bail!("Web worker pool shut down"),
+        result = evaluation => result,
+    }
+}
 
 pub fn worker_created(worker_id: u32) {
     if let Some(tx) = PENDING_CREATIONS.lock().unwrap().pop_front() {
