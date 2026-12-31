@@ -143,7 +143,11 @@ pub async fn compute_ecmascript_module_exports(
                         .cloned()
                         .unwrap_or_default(),
                     import_externals,
-                    module_fragments_enabled: options.module_fragments_enabled,
+                    // A transition helper can point to a different layer, with
+                    // its own side effects. Let the transition decide whether
+                    // to keep this edge, even if the importer is side-effect free.
+                    module_fragments_enabled: options.module_fragments_enabled
+                        && !is_transition_marker(&r.imported_symbol, r.annotations.as_deref()),
                     export_usage_passthrough: namespace_reexports.contains(&i).then_some(false),
                     evaluation_only: matches!(r.imported_symbol, ImportedSymbol::PartEvaluation(_)),
                     internal_binding: match &r.imported_symbol {
@@ -417,6 +421,17 @@ fn detect_dynamic_export(
     }
 }
 
+fn is_transition_marker(symbol: &ImportedSymbol, annotations: Option<&ImportAnnotations>) -> bool {
+    // Namespace proxies forward usage through a separate binding. A bare
+    // helper import has only this evaluation edge to trigger its transition.
+    matches!(symbol, ImportedSymbol::ModuleEvaluation)
+        && annotations.is_some_and(|a| {
+            a.get(&TURBOPACK_HELPER_WTF8).is_some()
+                && a.transition().is_some()
+                && !a.export_usage_passthrough()
+        })
+}
+
 pub fn is_turbopack_helper_import(import: &ImportDecl) -> bool {
     let annotations = ImportAnnotations::parse(import.with.as_deref());
 
@@ -437,7 +452,34 @@ mod tests {
         },
     };
 
-    use super::{DetectedDynamicExportType, detect_dynamic_export};
+    use super::{
+        DetectedDynamicExportType, ImportAnnotations, ImportedSymbol, detect_dynamic_export,
+        is_transition_marker,
+    };
+    use crate::{
+        TURBOPACK_HELPER,
+        annotations::{ANNOTATION_EXPORT_USAGE, ANNOTATION_TRANSITION, with_clause},
+    };
+
+    #[test]
+    fn only_annotated_transition_helpers_skip_local_fragment_elision() {
+        let helper = (TURBOPACK_HELPER.as_str(), "true");
+        let transition = (ANNOTATION_TRANSITION, "other-layer");
+        let check = |symbol, entries: &[(&str, &str)]| {
+            let annotations = ImportAnnotations::parse(Some(&with_clause(entries)));
+            is_transition_marker(&symbol, annotations.as_ref())
+        };
+        use ImportedSymbol::{Exports, ModuleEvaluation};
+        assert!(!check(ModuleEvaluation, &[]));
+        assert!(!check(ModuleEvaluation, &[helper]));
+        assert!(!check(ModuleEvaluation, &[transition]));
+        assert!(!check(Exports, &[helper, transition]));
+        assert!(!check(
+            ModuleEvaluation,
+            &[helper, transition, (ANNOTATION_EXPORT_USAGE, "passthrough")]
+        ));
+        assert!(check(ModuleEvaluation, &[helper, transition]));
+    }
 
     fn is_cjs(code: &str, top_level_this_is_exports: bool) -> bool {
         let cm = Lrc::new(SourceMap::default());
