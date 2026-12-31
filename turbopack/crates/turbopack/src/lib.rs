@@ -44,7 +44,7 @@ use turbopack_core::{
         options::{ConditionValue, ResolveOptions},
         origin::PlainResolveOrigin,
         parse::Request,
-        resolve,
+        resolve_inline,
     },
     source::Source,
     source_map::SourceMapGenerationOptions,
@@ -1015,12 +1015,15 @@ impl AssetContext for ModuleAssetContext {
     ) -> Result<Vc<ModuleResolveResult>> {
         let context_path = origin_path.parent();
 
-        let result = resolve(
+        // resolve_asset is already a task. Keep the directory lookup cached
+        // by resolve_internal without retaining a second task per import part.
+        let result = resolve_inline(
             context_path,
             reference_type.clone(),
             request,
             resolve_options,
-        );
+        )
+        .await?;
 
         let mut result = self.process_resolve_result(*result.to_resolved().await?, reference_type);
         let this = self.await?;
