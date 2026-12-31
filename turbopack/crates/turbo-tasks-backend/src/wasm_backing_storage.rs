@@ -3,7 +3,10 @@
 //! Host code cannot open RocksDB/TurboPersistence inside the browser, so the WASM runtime stores
 //! committed task snapshots in memory and exports/hydrates bincode blobs to/from OPFS.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::hash_map::Entry,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::Result;
 use parking_lot::{Mutex, RwLock};
@@ -13,8 +16,7 @@ use turbo_tasks::TaskId;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use {
     crate::{
-        backend::{SpecificTaskDataCategory, storage_schema::TaskStorage},
-        backing_storage::compute_task_type_hash_from_components,
+        backend::SpecificTaskDataCategory, backing_storage::compute_task_type_hash_from_components,
         database::db_invalidation::invalidation_reasons,
     },
     smallvec::SmallVec,
@@ -24,7 +26,7 @@ use {
 };
 
 use crate::{
-    backend::TtlCounter,
+    backend::{TtlCounter, storage_schema::TaskStorage},
     backing_storage::{SnapshotItem, SnapshotMeta},
 };
 
@@ -70,6 +72,25 @@ impl Default for WasmSnapshotState {
             task_cache: FxHashMap::default(),
         }
     }
+}
+
+// Session-dependent dev tasks can be scheduled for persistence even when
+// their serialized state is identical to the hydrated entry. Compare just
+// the categories in this batch, before exporting the entire store.
+fn put_if_changed(
+    items: &mut FxHashMap<u32, Vec<u8>>,
+    id: u32,
+    bytes: Box<[u8]>,
+    same: impl FnOnce(&[u8], &[u8]) -> bool,
+) -> bool {
+    let entry = items.entry(id);
+    if let Entry::Occupied(existing) = &entry
+        && same(existing.get(), &bytes)
+    {
+        return false;
+    }
+    entry.insert_entry(bytes.into_vec());
+    true
 }
 
 struct WasmSnapshotStore {
@@ -149,7 +170,7 @@ impl WasmSnapshotStore {
         &self,
         roots: Option<Vec<(TaskId, TtlCounter)>>,
         snapshots: Vec<I>,
-    ) -> Result<SnapshotMeta>
+    ) -> Result<(SnapshotMeta, bool)>
     where
         I: IntoIterator<Item = SnapshotItem> + Send + Sync,
     {
@@ -175,13 +196,20 @@ impl WasmSnapshotStore {
                         ..
                     } => {
                         let id = *task_id;
-                        if let Some(meta) = meta {
-                            state.task_meta.insert(id, meta.into_vec());
+                        if let Some(meta) = meta
+                            && put_if_changed(
+                                &mut state.task_meta,
+                                id,
+                                meta,
+                                TaskStorage::same_encoded_meta,
+                            )
+                        {
                             meta_items += 1;
                             mutated = true;
                         }
-                        if let Some(data) = data {
-                            state.task_data.insert(id, data.into_vec());
+                        if let Some(data) = data
+                            && put_if_changed(&mut state.task_data, id, data, <[u8]>::eq)
+                        {
                             data_items += 1;
                             mutated = true;
                         }
@@ -189,10 +217,10 @@ impl WasmSnapshotStore {
                             let bucket = state.task_cache.entry(task_type_hash).or_default();
                             if !bucket.contains(&id) {
                                 bucket.push(id);
+                                task_cache_items += 1;
+                                mutated = true;
                             }
-                            task_cache_items += 1;
                             max_new_task_id = max_new_task_id.max(id);
-                            mutated = true;
                         }
                     }
                     SnapshotItem::Delete {
@@ -235,14 +263,17 @@ impl WasmSnapshotStore {
             self.dirty_since_export.store(true, Ordering::Release);
         }
 
-        Ok(SnapshotMeta {
-            data_items,
-            meta_items,
-            task_cache_items,
-            bytes_written: 0,
-            bytes_deleted: 0,
-            max_next_task_id: state.next_free_task_id,
-        })
+        Ok((
+            SnapshotMeta {
+                data_items,
+                meta_items,
+                task_cache_items,
+                bytes_written: 0,
+                bytes_deleted: 0,
+                max_next_task_id: state.next_free_task_id,
+            },
+            mutated,
+        ))
     }
 }
 
@@ -324,12 +355,12 @@ impl TurboBackingStorage {
         &self,
         roots: Option<Vec<(TaskId, TtlCounter)>>,
         snapshots: Vec<I>,
-    ) -> Result<SnapshotMeta>
+    ) -> Result<(SnapshotMeta, bool)>
     where
         I: IntoIterator<Item = SnapshotItem> + Send + Sync,
     {
         let Some(store) = self.inner.as_ref() else {
-            return Ok(SnapshotMeta::default());
+            return Ok((SnapshotMeta::default(), false));
         };
         store.save_snapshot(roots, snapshots)
     }
@@ -446,7 +477,7 @@ mod tests {
         assert!(!store.has_unexported_changes());
 
         let hash = [1u8; 8];
-        let meta = store
+        let (meta, changed) = store
             .save_snapshot(
                 Some(vec![(
                     TaskId::try_from(42).unwrap(),
@@ -455,6 +486,7 @@ mod tests {
                 vec![vec![make_put(42, hash, vec![1, 2], vec![3, 4])]],
             )
             .unwrap();
+        assert!(changed);
         assert_eq!(meta.data_items, 1);
         assert_eq!(meta.meta_items, 1);
         assert_eq!(meta.task_cache_items, 1);
@@ -484,6 +516,52 @@ mod tests {
     }
 
     #[test]
+    fn identical_put_after_hydration_keeps_the_snapshot_clean() {
+        let store = WasmSnapshotStore::new(WasmSnapshotState::default());
+        let put = || make_put(7, [1; 8], vec![1, 2], vec![3, 4]);
+        store.save_snapshot(None, vec![vec![put()]]).unwrap();
+        let bytes = store.export_bytes().unwrap().unwrap();
+        let restored = WasmSnapshotStore::from_bytes(&bytes).unwrap();
+        let (_, changed) = restored.save_snapshot(None, vec![vec![put()]]).unwrap();
+        assert!(!changed);
+        assert!(!restored.has_unexported_changes());
+
+        // A same-length edit to either category must still be exported. A
+        // duplicate put before the export cannot clear a pending change.
+        for (meta, data) in [(vec![2, 1], vec![3, 4]), (vec![2, 1], vec![4, 3])] {
+            let edit = || make_put(7, [1; 8], meta.clone(), data.clone());
+            let (_, changed) = restored.save_snapshot(None, vec![vec![edit()]]).unwrap();
+            assert!(changed);
+            assert!(restored.has_unexported_changes());
+            let (_, changed) = restored.save_snapshot(None, vec![vec![edit()]]).unwrap();
+            assert!(!changed);
+            assert!(restored.has_unexported_changes());
+            restored.export_bytes().unwrap().unwrap();
+            assert!(!restored.has_unexported_changes());
+            restored.save_snapshot(None, vec![vec![edit()]]).unwrap();
+            assert!(!restored.has_unexported_changes());
+        }
+    }
+
+    #[test]
+    fn root_only_updates_remain_observable() {
+        let store = WasmSnapshotStore::new(WasmSnapshotState::default());
+        let save = |roots| {
+            store
+                .save_snapshot(Some(roots), Vec::<Vec<SnapshotItem>>::new())
+                .unwrap()
+                .1
+        };
+        let root = (TaskId::try_from(9).unwrap(), TtlCounter::MostRecent);
+        assert!(save(vec![root]));
+        store.export_bytes().unwrap().unwrap();
+        assert!(!save(vec![root]));
+        assert!(!store.has_unexported_changes());
+        assert!(save(vec![]));
+        assert!(store.has_unexported_changes());
+    }
+
+    #[test]
     fn delete_removes_entries_and_empty_bucket() {
         let store = WasmSnapshotStore::new(WasmSnapshotState::default());
         let hash = [7u8; 8];
@@ -493,7 +571,7 @@ mod tests {
         let _ = store.export_bytes().unwrap();
         assert!(!store.has_unexported_changes());
 
-        store
+        let (_, changed) = store
             .save_snapshot(
                 None,
                 vec![vec![SnapshotItem::Delete {
@@ -502,6 +580,7 @@ mod tests {
                 }]],
             )
             .unwrap();
+        assert!(changed);
         assert!(store.has_unexported_changes());
         let state = store.state.read();
         assert!(!state.task_meta.contains_key(&10));

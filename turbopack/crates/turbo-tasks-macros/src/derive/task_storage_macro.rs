@@ -3699,6 +3699,22 @@ fn generate_encode_decode_methods(grouped_fields: &GroupedFields) -> TokenStream
     let decode_meta_body = gen_decode_body(grouped_fields, Category::Meta);
     let decode_data_body = gen_decode_body(grouped_fields, Category::Data);
 
+    // Keep comparisons in sync with the serialized fields as the schema evolves.
+    let meta_inline = grouped_fields
+        .persistent_inline(Category::Meta)
+        .map(|field| &field.field_name);
+    let meta_flags_equal = has_meta_flags.then(|| {
+        quote! {
+            && self.flags.persisted_meta_bits() == other.flags.persisted_meta_bits()
+        }
+    });
+    let meta_lazy_equal = grouped_fields.has_lazy().then(|| {
+        quote! {
+            && self.lazy.len() == other.lazy.len()
+            && self.lazy.iter().all(|field| other.lazy.iter().any(|item| item == field))
+        }
+    });
+
     let encode_meta_flags = if has_meta_flags {
         quote! {
             // Encode only the persisted meta flag bits
@@ -3740,6 +3756,13 @@ fn generate_encode_decode_methods(grouped_fields: &GroupedFields) -> TokenStream
     quote! {
         #[automatically_derived]
         impl TaskStorage {
+            /// Compare fresh `decode_meta` results. Each lazy field occurs at most once.
+            #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+            fn same_decoded_meta(&self, other: &Self) -> bool {
+                true #(&& self.#meta_inline == other.#meta_inline)*
+                    #meta_flags_equal #meta_lazy_equal
+            }
+
             /// Encode meta category fields directly to bincode.
             /// Only persistent (non-transient) fields are encoded.
             pub fn encode_meta(
