@@ -1,0 +1,27 @@
+turbopack/crates/turbopack/src/lib.rs
+  s_6b917a29e6694c::t_af8a8be465b794 47,1018-1020,1025-1026
+turbopack/crates/turbo-tasks-backend/src/backend/storage.rs
+  s_6b917a29e6694c::t_af8a8be465b794 393-396
+  s_6b917a29e6694c::t_5cd6dd920f38c3 1330-1340
+  s_6b917a29e6694c::t_24010e2b2c8fab 1329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "175a9b2958f53a3805923af8ebf0880453996abd",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5cd6dd920f38c3": 7,
+    "t_af8a8be465b794": 7
+  }
+}
