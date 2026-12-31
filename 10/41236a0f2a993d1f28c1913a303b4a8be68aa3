@@ -1,0 +1,86 @@
+turbopack/crates/turbo-tasks-backend/src/backend/snapshot_coordinator.rs
+  s_a3d400eeec9883::t_f704e3291a1d99 26
+  s_a3d400eeec9883::t_f2b90b47cc3f76 278,303-306
+  s_a3d400eeec9883::t_5b5dd3d3beebd1 280-302
+  s_a3d400eeec9883::t_b373e11db6cf68 20-21,31-32
+turbopack/crates/turbo-tasks-fs/src/watcher/mod.rs
+  s_a3d400eeec9883::t_960e21eba0ed2e 835-846
+  s_a3d400eeec9883::t_cd33c9c783d1c4 765
+turbopack/crates/turbo-tasks-backend/src/backend/mod.rs
+  s_a3d400eeec9883::t_7829fbf6e9dd16 339-340,378
+  s_a3d400eeec9883::t_ba9430c05b1907 195,207,433-436,438-441,456-463,1558,1560-1561
+  s_a3d400eeec9883::t_949cdc812929d4 464-475,1998-2000
+  s_a3d400eeec9883::t_a8e76ce1bbdbe3 260-262,377,442-455
+  s_a3d400eeec9883::t_ac778cba75287e 437
+  s_a3d400eeec9883::t_18832577956d50 194,206
+  s_a3d400eeec9883::t_d8111338b9beff 2001
+turbopack/crates/turbo-tasks-backend/src/lib.rs
+  s_a3d400eeec9883::t_13092d3f1e1b0a 98-101
+  s_a3d400eeec9883::t_b62ccc16cfbb9a 20-21
+  s_a3d400eeec9883::t_fee35b0153498f 3-10
+  s_a3d400eeec9883::t_25e7bcb6fd1416 96-97,102-109
+turbopack/crates/turbo-tasks/src/scope_bounded.rs
+  s_a3d400eeec9883::t_d424b09c62f884 66-71,73-83
+turbopack/crates/turbo-tasks-backend/src/kv_backing_storage.rs
+  s_a3d400eeec9883::t_538f59d030b159 1,13,15,21,30-33,47
+turbopack/crates/turbo-tasks-backend/src/wasm_backing_storage.rs
+  s_a3d400eeec9883::t_b2a8922607f020 1-10,12-15,17-19,24-26,28-237,239-401,404,407-419,421-502,528
+  s_a3d400eeec9883::t_63065ce9a4f338 402-403,405-406
+  s_a3d400eeec9883::t_455be7c6611699 11,16,27
+  s_a3d400eeec9883::t_ea6d6c124022b3 503-527
+  s_a3d400eeec9883::t_d9f07fc96a3549 20-23,238,420,529-531
+turbopack/crates/turbo-tasks-backend/src/backend/gc.rs
+  s_a3d400eeec9883::t_849c51f2d7f235 25,30-31,202,207-208
+  s_a3d400eeec9883::t_2bb5612969e803 19-20
+turbopack/crates/turbo-tasks-backend/Cargo.toml
+  s_a3d400eeec9883::t_fc8d87dd6cabc1 73-75
+turbopack/crates/turbo-tasks/src/scope_unbounded.rs
+  s_a3d400eeec9883::t_8efc755d509358 237-244
+Cargo.lock
+  s_a3d400eeec9883::t_f31174618bada4 9336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "1041236a0f2a993d1f28c1913a303b4a8be68aa3",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13092d3f1e1b0a": 46,
+    "t_18832577956d50": 46,
+    "t_25e7bcb6fd1416": 27,
+    "t_455be7c6611699": 38,
+    "t_538f59d030b159": 38,
+    "t_5b5dd3d3beebd1": 46,
+    "t_63065ce9a4f338": 38,
+    "t_7829fbf6e9dd16": 33,
+    "t_849c51f2d7f235": 27,
+    "t_8efc755d509358": 27,
+    "t_949cdc812929d4": 38,
+    "t_960e21eba0ed2e": 27,
+    "t_a8e76ce1bbdbe3": 33,
+    "t_ac778cba75287e": 46,
+    "t_b2a8922607f020": 38,
+    "t_b62ccc16cfbb9a": 38,
+    "t_ba9430c05b1907": 27,
+    "t_c2928417234f4c": 38,
+    "t_cd33c9c783d1c4": 27,
+    "t_d424b09c62f884": 27,
+    "t_e908058d93edae": 38,
+    "t_ea6d6c124022b3": 41,
+    "t_eb2325cb877e5d": 27,
+    "t_f2b90b47cc3f76": 27,
+    "t_f704e3291a1d99": 27,
+    "t_fc8d87dd6cabc1": 27,
+    "t_fee35b0153498f": 46
+  }
+}

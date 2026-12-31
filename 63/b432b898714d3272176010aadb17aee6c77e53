@@ -1,0 +1,25 @@
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/amphtml-document/output.md
+  s_15cd6b5c48b741::t_1f79b9e08b1715 443,508,670,735
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/mui-sys/output.md
+  s_15cd6b5c48b741::t_626bef6a720372 1496,1657,2174,2335
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/node-fetch/output.md
+  s_15cd6b5c48b741::t_8ffa0fa7852222 161,190,238,267
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/template-pages/output.md
+  s_15cd6b5c48b741::t_be6c8e3f971080 910,1473
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "63b432b898714d3272176010aadb17aee6c77e53",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+turbopack/crates/turbopack-node/js/src/transforms/webpack-loaders.ts
+  s_15cd6b5c48b741::t_8c03a4586c385e 1-4,264-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "febe0c62bf117fc5a0f4a33686dce6b628a5ad52",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+turbopack/crates/turbo-tasks-backend/tests/invalidate_tasks.rs
+  s_1aa65b63c016ce::t_aeb46264793805 104,129
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/amphtml-document/output.md
+  s_15cd6b5c48b741::t_7989f53e31d4c0 443,508,670,735
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/mui-sys/output.md
+  s_15cd6b5c48b741::t_0d7c61ef215173 1496,1657,2174,2335
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/node-fetch/output.md
+  s_15cd6b5c48b741::t_53f7f97de20182 161,190,238,267
+turbopack/crates/turbopack-ecmascript/tests/tree-shaker/analyzer/template-pages/output.md
+  s_15cd6b5c48b741::t_8ecf461a73d71b 910,1473
+turbopack/crates/turbopack-node/src/process_pool/tests.rs
+  s_15cd6b5c48b741::t_623827e4586c9f 701
+turbopack/crates/turbopack-test-utils/src/snapshot.rs
+  s_15cd6b5c48b741::t_80b52627bcb1aa 33-70,77-90,94,99-100,255-272,274-276
+turbopack/crates/turbopack-tests/tests/execution/turbopack/tree-shaking/mergeable-parts/input/index.js
+  s_15cd6b5c48b741::t_ceb49c10f5891b 49-53,55-62
+"turbopack/crates/turbopack-tests/tests/execution/turbopack/workers/shared-cycle-via-shared/issues/SharedWorker cycles are not supported-c41289.txt"
+  s_15cd6b5c48b741::t_684972718dec27 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "457024e55008bb63f3b5ba1a28258267d23bfaa8",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    },
+    "s_1aa65b63c016ce": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d84-4280-7313-9a8f-9e6f5f7ab408",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,54 @@
+turbopack/crates/turbo-tasks-fs/src/watcher/fs_api.rs
+  s_a3d400eeec9883::t_5e0a2b34e93de2 33-37,87-106
+turbopack/crates/turbo-tasks-backend/src/backend/storage.rs
+  s_a3d400eeec9883::t_6356825a91abbe 761-771
+  s_a3d400eeec9883::t_c926d4d366945d 735-760
+turbopack/crates/turbo-tasks-backend/src/backend/mod.rs
+  s_a3d400eeec9883::t_e292ab2df9db26 194,206,277,355,393,452,455-467,471-482,485-490,495-505,2045-2048,2051-2064,4606-4608,4610-4611,4615-4633,4635-4643,4678-4692,4694,4728-4736,4738-4746,4748-4750,4752-4753,4755-4759
+  s_a3d400eeec9883::t_0b4fda5c334073 4634,4663,4665,4747
+  s_a3d400eeec9883::t_62bc336584d880 4644,4648,4650,4693,4695-4727,4737,4751
+  s_a3d400eeec9883::t_2d6ca62a3ce0ec 4645-4647,4649,4651-4655,4659-4660,4669,4754
+  s_a3d400eeec9883::t_cce1c8fb8391be 4609
+  s_a3d400eeec9883::t_1f68f738937e82 4612-4614
+  s_a3d400eeec9883::t_4ba140b8fc76fc 4656-4658
+  s_a3d400eeec9883::t_386a5dd0ec71e4 4661-4662
+  s_a3d400eeec9883::t_cc7a944520ad69 4664
+  s_a3d400eeec9883::t_b146f1967de6b9 4666-4668
+  s_a3d400eeec9883::t_ee74a8f00746df 4670-4672,4675-4677
+turbopack/crates/turbo-tasks-fs/src/disk.rs
+  s_a3d400eeec9883::t_b367a322f95d32 306
+turbopack/crates/turbo-tasks-backend/src/wasm_backing_storage.rs
+  s_a3d400eeec9883::t_b773bf6c4a1b98 104-107,114-122,124,141-143,547-568
+  s_a3d400eeec9883::t_691059b8e90d3c 569
+turbopack/crates/turbo-tasks-fs/src/watcher/mod.rs
+  s_a3d400eeec9883::t_508ae213557e81 788-790
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "597383c6540f1570ec23542e0fccf0c50ebbeb51",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b4fda5c334073": 61,
+    "t_2d6ca62a3ce0ec": 61,
+    "t_2dd43623fd1a2a": 61,
+    "t_508ae213557e81": 61,
+    "t_5e0a2b34e93de2": 61,
+    "t_62bc336584d880": 61,
+    "t_6356825a91abbe": 61,
+    "t_b367a322f95d32": 61,
+    "t_b773bf6c4a1b98": 61,
+    "t_c926d4d366945d": 61,
+    "t_e292ab2df9db26": 61
+  }
+}

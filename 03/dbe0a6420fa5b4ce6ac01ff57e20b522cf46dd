@@ -1,0 +1,21 @@
+turbopack/crates/turbopack-node/src/process_pool/mod.rs
+  s_15cd6b5c48b741::t_8b57f6b412264c 796-811,813-814
+turbopack/crates/turbopack-node/src/worker_permits.rs
+  s_15cd6b5c48b741::t_acc4ab4de941de 65,75-76,80,82,100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "03dbe0a6420fa5b4ce6ac01ff57e20b522cf46dd",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

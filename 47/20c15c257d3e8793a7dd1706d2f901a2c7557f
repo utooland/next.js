@@ -1,0 +1,267 @@
+.github/workflows/build_and_deploy.yml
+  s_d044450efc8b59::t_efe858ee66d488 186-187
+.github/workflows/build_and_test.yml
+  s_d044450efc8b59::t_86ab1af50ad34c 51-57,91,274-305,1337
+.github/workflows/build_reusable.yml
+  s_d044450efc8b59::t_42430d7d71437b 489-490
+Cargo.lock
+  s_d044450efc8b59::t_7038bce4727634 4328,9442
+crates/next-core/Cargo.toml
+  s_d044450efc8b59::t_22f998326c9540 91
+crates/next-core/src/next_shared/webpack_rules/mod.rs
+  s_d044450efc8b59::t_747c4b3ae5c586 169-176
+crates/next-core/src/next_shared/webpack_rules/sass.rs
+  s_d044450efc8b59::t_b47dc1d6a36c0e 82-97,100
+crates/next-core/src/transform_options.rs
+  s_d044450efc8b59::t_212a01d388ef0d 2,48-59,61,64-69,71-72,74,76-81,83-85,87-99,102-103,116-119,193-194,196-200,205-262
+docs/01-app/02-guides/ai-agents.mdx
+  s_d044450efc8b59::t_d6a09f3411f6d5 68
+docs/01-app/02-guides/backend-for-frontend.mdx
+  s_d044450efc8b59::t_4648b2e22aca9c 381-474,917-918,972
+docs/01-app/02-guides/package-bundling.mdx
+  s_d044450efc8b59::t_ffa915d3856305 66
+docs/01-app/03-api-reference/05-config/01-next-config-js/agentRules.mdx
+  s_d044450efc8b59::t_0bb1a1811a96af 44
+docs/01-app/03-api-reference/05-config/01-next-config-js/headers.mdx
+  s_d044450efc8b59::t_13ca65de2e19b5 78-81
+docs/01-app/03-api-reference/05-config/01-next-config-js/redirects.mdx
+  s_d044450efc8b59::t_c946e70d7526b1 28,59-62
+docs/01-app/03-api-reference/05-config/01-next-config-js/rewrites.mdx
+  s_d044450efc8b59::t_0fb5f041ed7040 168-171
+docs/01-app/03-api-reference/05-config/01-next-config-js/useOffline.mdx
+  s_d044450efc8b59::t_6a796e1406fb3d 46-51
+package.json
+  s_d044450efc8b59::t_bddd4d0a87a3b1 216,240,276-278,301-302
+packages/create-next-app/helpers/generate-agent-files.ts
+  s_d044450efc8b59::t_2a03eb40adce9d 14
+packages/create-next-app/package.json
+  s_d044450efc8b59::t_18492941bf156f 3
+packages/devlow-bench/package.json
+  s_d044450efc8b59::t_e3174f610a267d 3
+packages/eslint-config-next/package.json
+  s_d044450efc8b59::t_e1449342dc7bae 3
+packages/eslint-plugin-internal/package.json
+  s_d044450efc8b59::t_8f27367e7acb2f 4
+packages/eslint-plugin-next/package.json
+  s_d044450efc8b59::t_8eb967b99f2993 3
+packages/font/package.json
+  s_d044450efc8b59::t_12582f81c9f866 4
+packages/next-bundle-analyzer/package.json
+  s_d044450efc8b59::t_9ec12be829196e 3
+packages/next-codemod/package.json
+  s_d044450efc8b59::t_f04d83ed78b9eb 3
+packages/next-env/package.json
+  s_d044450efc8b59::t_51b62699471f23 3
+packages/next-mcp/package.json
+  s_d044450efc8b59::t_f163027fd654bc 4
+packages/next-mdx/package.json
+  s_d044450efc8b59::t_1e48fccaaa54da 3
+packages/next-playwright/package.json
+  s_d044450efc8b59::t_4763adf1678353 3
+packages/next-plugin-storybook/package.json
+  s_d044450efc8b59::t_0f4c0a050958ca 3
+packages/next-polyfill-module/package.json
+  s_d044450efc8b59::t_5913c22eb43a88 3
+packages/next-polyfill-nomodule/package.json
+  s_d044450efc8b59::t_0a53abf42c9bec 3
+packages/next-routing/package.json
+  s_d044450efc8b59::t_b83ee534ce0d83 3
+packages/next-rspack/package.json
+  s_d044450efc8b59::t_e8d45a770d9ad2 3
+packages/next-swc/package.json
+  s_d044450efc8b59::t_92fc56a08828b6 3
+packages/next/package.json
+  s_d044450efc8b59::t_f5245f743e4185 3,321,324
+packages/next/src/bin/next.ts
+  s_d044450efc8b59::t_51daa4b2c5f57e 94,96-101,888-909
+packages/next/src/build/adapter/build-complete.ts
+  s_d044450efc8b59::t_b549d55d4b9001 893,905-922,1270
+packages/next/src/cli/internal/browser-warnings.ts
+  s_d044450efc8b59::t_051d842dafba0d 1-87
+packages/next/src/next-devtools/userspace/app/forward-logs.ts
+  s_d044450efc8b59::t_5f79c79b34d681 408-411
+packages/next/src/server/app-render/dev-validation-worker-globals.ts
+  s_d044450efc8b59::t_f982d54b483ce2 120-124
+packages/next/src/server/dev/browser-logs/file-logger.test.ts
+  s_d044450efc8b59::t_c05edcf2660cf1 168-204,256
+packages/next/src/server/dev/browser-logs/file-logger.ts
+  s_d044450efc8b59::t_75f28d7c2622e3 67-68
+packages/next/src/server/dev/dev-validation-worker-pool.ts
+  s_d044450efc8b59::t_71a78591dd57c6 14,86-93,228
+packages/next/src/server/dev/dev-validation-worker.ts
+  s_d044450efc8b59::t_75ab151d81f1a3 13,31-35,102,122,433-442
+packages/next/src/server/dev/hot-reloader-turbopack.ts
+  s_d044450efc8b59::t_f8b5bc5da5d071 5,109
+packages/next/src/server/dev/turbopack-source-map-url.ts
+  s_d044450efc8b59::t_2b961bb6bede20 1-51
+packages/next/src/server/lib/generate-agent-files.ts
+  s_d044450efc8b59::t_2d63741faeb386 36
+packages/next/src/server/lib/native-route-proxy.ts
+  s_d044450efc8b59::t_59d0f1708a3bef 9-10
+packages/next/src/server/lib/source-maps.ts
+  s_d044450efc8b59::t_0b7bbd648dca7e 14-22,239-263,266-291
+packages/next/taskfile-docs.js
+  s_d044450efc8b59::t_b51a5175ce8334 1-482
+packages/next/taskfile.js
+  s_d044450efc8b59::t_2aafb19c4e0932 9-10,43-45,48-60,62-71,75-98,108-110
+packages/next/turbo.json
+  s_d044450efc8b59::t_66c676eeb5bd9b 12
+packages/react-refresh-utils/package.json
+  s_d044450efc8b59::t_d52d240c599356 3
+packages/third-parties/package.json
+  s_d044450efc8b59::t_88defdd8f25393 3
+packages/tracing-napi/package.json
+  s_d044450efc8b59::t_4983865a459aed 3
+pnpm-lock.yaml
+  s_d044450efc8b59::t_8b22632d7c28b1 547-549,619-621,727-735,802-807,1900-1902,1909-1911,2292-2294,11029-11032,11511-11513,11862-11864,13889-13891,13913-13915,13925-13945,14082-14105,16533-16538,18350-18351,29071-29072,29979-29982,30392-30393,33056-33057,33088-33094,33173-33293,33741-33805,34235-34236,34257-34258,36653-36683,38965,38986
+scripts/run-for-change.mjs
+  s_d044450efc8b59::t_87cc94b3fbc2fd 48-59
+test/e2e/app-dir/app-edge/app-edge-invalid-reexport.test.ts
+  s_d044450efc8b59::t_b21be4a13ccb2e 21
+test/e2e/app-dir/concurrent-navigations/mismatching-prefetch.test.ts
+  s_d044450efc8b59::t_18728ce3d17f3f 47
+test/e2e/app-dir/jsx-import-source-extends/app/layout.tsx
+  s_d044450efc8b59::t_257e8fdbb536c3 1-9
+test/e2e/app-dir/jsx-import-source-extends/app/page.tsx
+  s_d044450efc8b59::t_f36fee66329307 1-3
+test/e2e/app-dir/jsx-import-source-extends/jsx-import-source-extends.test.ts
+  s_d044450efc8b59::t_06ffaf8b052601 1-15
+test/e2e/app-dir/jsx-import-source-extends/next.config.ts
+  s_d044450efc8b59::t_9a7c70b6f8567d 1-5
+test/e2e/app-dir/jsx-import-source-extends/node_modules/custom-jsx/jsx-dev-runtime.d.ts
+  s_d044450efc8b59::t_4ac80b0913252c 1
+test/e2e/app-dir/jsx-import-source-extends/node_modules/custom-jsx/jsx-dev-runtime.js
+  s_d044450efc8b59::t_aebc6605e92e31 1-10
+test/e2e/app-dir/jsx-import-source-extends/node_modules/custom-jsx/jsx-runtime.d.ts
+  s_d044450efc8b59::t_21843368bbcf67 1
+test/e2e/app-dir/jsx-import-source-extends/node_modules/custom-jsx/jsx-runtime.js
+  s_d044450efc8b59::t_aee3ac45896869 1-11
+test/e2e/app-dir/jsx-import-source-extends/node_modules/custom-jsx/package.json
+  s_d044450efc8b59::t_eec1bbb51f3e8a 1-13
+test/e2e/app-dir/jsx-import-source-extends/tsconfig.base.json
+  s_d044450efc8b59::t_bedc08bcdeb54a 1-5
+test/e2e/app-dir/jsx-import-source-extends/tsconfig.json
+  s_d044450efc8b59::t_47f5c8950d9936 1-35
+test/e2e/app-dir/log-file/log-file.test.ts
+  s_d044450efc8b59::t_ed85eaa0e5a962 1,4,8-21,162-236
+test/e2e/app-dir/native-go-config/native-go-config.test.ts
+  s_d044450efc8b59::t_bd91eca3c3dc53 3,15-16,108,117-118,126-134,163-198,489-492
+test/e2e/app-dir/native-proxy-go/instrumentation.ts
+  s_d044450efc8b59::t_d5e26c03f56573 1
+test/e2e/app-dir/native-proxy-go/native-proxy-go.test.ts
+  s_d044450efc8b59::t_7015bd3b6b4ef0 115-116,126-199,565-570,682,720,1026,1032-1047,1049-1077,1079-1080,1098,1121,1135
+test/e2e/app-dir/native-route-go/README.md
+  s_d044450efc8b59::t_ebce0145e1737c 3-7,13
+test/e2e/app-dir/native-route-go/app/(group)/native/[id]/route.go
+  s_d044450efc8b59::t_a72322c1331802 39-40,43,56-58
+test/e2e/app-dir/native-route-go/native-route-go.test.ts
+  s_d044450efc8b59::t_a37f8f29a0ec9d 125-126,128,162,169-170,183-185,198,201,217,255-256,274,311-312,355,390,427,1911-1912,1914,1947-1948
+test/e2e/app-dir/server-source-maps/fixtures/default/app/ssr-owner-stack/client.tsx
+  s_d044450efc8b59::t_cdac994c507d1d 1-19
+test/e2e/app-dir/server-source-maps/fixtures/default/app/ssr-owner-stack/page.tsx
+  s_d044450efc8b59::t_8eb1a1dc8f9875 1-9
+test/e2e/app-dir/server-source-maps/server-source-maps.test.ts
+  s_d044450efc8b59::t_2e080021161981 399-422
+test/e2e/app-dir/turbopack-css-url-asset-rule/app/globals.css
+  s_d044450efc8b59::t_8bd60a25859e5f 1-13
+test/e2e/app-dir/turbopack-css-url-asset-rule/app/layout.tsx
+  s_d044450efc8b59::t_c4e9d9fa5c8b81 1-9
+test/e2e/app-dir/turbopack-css-url-asset-rule/app/page.tsx
+  s_d044450efc8b59::t_4ecbef8c0639cf 1-12
+test/e2e/app-dir/turbopack-css-url-asset-rule/marker.d.ts
+  s_d044450efc8b59::t_046f65da88193f 1-5
+test/e2e/app-dir/turbopack-css-url-asset-rule/next.config.ts
+  s_d044450efc8b59::t_5b0bde05e3a9cc 1-14
+test/e2e/app-dir/turbopack-css-url-asset-rule/turbopack-css-url-asset-rule.test.ts
+  s_d044450efc8b59::t_76fdf329461329 1-47
+test/e2e/app-dir/webpack-loader-input-source-map/app/layout.tsx
+  s_d044450efc8b59::t_553d26e5b0e9ef 1-9
+test/e2e/app-dir/webpack-loader-input-source-map/app/page.tsx
+  s_d044450efc8b59::t_6d30b8ecf69f52 1-13
+test/e2e/app-dir/webpack-loader-input-source-map/fixture.chain.js
+  s_d044450efc8b59::t_524933ed2778d8 1-2
+test/e2e/app-dir/webpack-loader-input-source-map/fixture.plain.js
+  s_d044450efc8b59::t_9bf7904bc54157 1-2
+test/e2e/app-dir/webpack-loader-input-source-map/fixture.split.js
+  s_d044450efc8b59::t_75027186d502e0 1-2
+test/e2e/app-dir/webpack-loader-input-source-map/loaders/consume-map.cjs
+  s_d044450efc8b59::t_3b167500ce9023 1-23
+test/e2e/app-dir/webpack-loader-input-source-map/loaders/produce-map.cjs
+  s_d044450efc8b59::t_20deebbcdb5d89 1-9
+test/e2e/app-dir/webpack-loader-input-source-map/next.config.ts
+  s_d044450efc8b59::t_9926ff1bfd828d 1-25
+test/e2e/app-dir/webpack-loader-input-source-map/webpack-loader-input-source-map.test.ts
+  s_d044450efc8b59::t_5d7b7ae8613525 1-32
+test/e2e/app-dir/webpack-loader-misc/app/get-options/page.tsx
+  s_d044450efc8b59::t_cd4fee0c89f0f2 1-5
+test/e2e/app-dir/webpack-loader-misc/application-schema-utils/index.js
+  s_d044450efc8b59::t_e3c789c6d4115b 1-6
+test/e2e/app-dir/webpack-loader-misc/application-schema-utils/package.json
+  s_d044450efc8b59::t_a9596db2abb2bf 1-5
+test/e2e/app-dir/webpack-loader-misc/input.options.js
+  s_d044450efc8b59::t_3b7052031b7fd6 1
+test/e2e/app-dir/webpack-loader-misc/next.config.ts
+  s_d044450efc8b59::t_b773278566ed87 4-7,15-17,25-28
+test/e2e/app-dir/webpack-loader-misc/options-loader.cjs
+  s_d044450efc8b59::t_bc89ce328a2318 1-99
+test/e2e/app-dir/webpack-loader-misc/webpack-loader-misc.test.ts
+  s_d044450efc8b59::t_4bf1c87049e815 6-8,21-141
+test/e2e/turbopack-loader-config/next.config.ts
+  s_d044450efc8b59::t_2eb24f09cd4b38 7-14
+test/e2e/turbopack-loader-config/webpack-loader-replace-with-stub.cjs
+  s_d044450efc8b59::t_f6c4a3aa0f234f 1-10
+test/lib/next-modes/next-deploy.ts
+  s_d044450efc8b59::t_edca65c7ebc898 25-28,76-116,404-534,538,546-548,570-573,581-593,604,614-621,983-989
+test/unit/bundled-docs-check-links.mjs
+  s_d044450efc8b59::t_4ecb20a1964072 1-63
+test/unit/bundled-docs-markdown-convert.js
+  s_d044450efc8b59::t_36a54dc2e39d6e 1-108
+test/unit/bundled-docs-markdown.test.js
+  s_d044450efc8b59::t_b3d606ccf5535b 1-999
+test/unit/next-deploy-failure/next-deploy-failure.test.ts
+  s_d044450efc8b59::t_57165d580c8880 320-496
+turbopack/crates/turbo-tasks-backend/src/backend/operation/update_cell.rs
+  s_d044450efc8b59::t_c0c81c6ec8d939 275-279,292-303,320
+turbopack/crates/turbo-tasks-fs/Cargo.toml
+  s_d044450efc8b59::t_6edcdd9fbdd12f 82-84,91
+turbopack/crates/turbo-tasks-fs/src/retry.rs
+  s_d044450efc8b59::t_2b339a446a3854 9-11,50-55,57,60-72,80-246
+turbopack/crates/turbopack-css/src/references/url.rs
+  s_d044450efc8b59::t_5971941562067b 6,148-164
+turbopack/crates/turbopack-node/js/package.json
+  s_d044450efc8b59::t_5ebdddfa07ab15 11-12
+turbopack/crates/turbopack-node/js/src/transforms/webpack-loaders.ts
+  s_d044450efc8b59::t_b699541c138a10 22,168-169,187,191,204-241,632,638-645,651
+turbopack/crates/turbopack-node/src/evaluate.rs
+  s_d044450efc8b59::t_07037295220f59 35,85-87,127-137
+turbopack/crates/turbopack-node/src/transforms/webpack.rs
+  s_d044450efc8b59::t_aa0c49ce154bf8 558
+turbopack/crates/turbopack-tests/tests/execution/turbopack/css/image-set-url/input/index.js
+  s_d044450efc8b59::t_0d534648597503 1-33
+turbopack/crates/turbopack-tests/tests/execution/turbopack/css/image-set-url/input/style.css
+  s_d044450efc8b59::t_491a7869d4f731 1-11
+turbopack/crates/turbopack/src/lib.rs
+  s_d044450efc8b59::t_c2e4c38b951f8e 75,682-690
+turbopack/crates/turbopack/src/module_options/mod.rs
+  s_d044450efc8b59::t_80aba445146d62 70-100,243,480-488,522-527,558-579,581
+turbopack/crates/turbopack/src/module_options/module_options_context.rs
+  s_d044450efc8b59::t_76bf4a2cd66841 86
+turbopack/crates/turbopack/src/module_options/module_rule.rs
+  s_d044450efc8b59::t_92b0c23dd14085 236-251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4720c15c257d3e8793a7dd1706d2f901a2c7557f",
+  "prompts": {},
+  "sessions": {
+    "s_d044450efc8b59": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abe4-8b46-7b02-8474-ca3328eab19f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

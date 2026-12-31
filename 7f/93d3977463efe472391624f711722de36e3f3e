@@ -1,0 +1,25 @@
+turbopack/crates/turbo-tasks-backend/tests/invalidate_tasks.rs
+  s_15cd6b5c48b741::t_61be99fe1ad5ce 103,128
+turbopack/crates/turbopack-test-utils/src/snapshot.rs
+  s_15cd6b5c48b741::t_08e7971f0b9610 33-70,77-90,94,99-100,255-272,274-276
+turbopack/crates/turbopack-tests/tests/execution/turbopack/tree-shaking/mergeable-parts/input/index.js
+  s_15cd6b5c48b741::t_e48da1f5eef1cd 49-53,55-62
+"turbopack/crates/turbopack-tests/tests/execution/turbopack/workers/shared-cycle-via-shared/issues/SharedWorker cycles are not supported-c41289.txt"
+  s_15cd6b5c48b741::t_25f5f5ded65787 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7f93d3977463efe472391624f711722de36e3f3e",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

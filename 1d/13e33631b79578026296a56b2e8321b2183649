@@ -1,0 +1,21 @@
+turbopack/crates/turbopack-node/js/src/web_worker/evaluate.ts
+  s_15cd6b5c48b741::t_3d420ae751a9ec 70-72
+turbopack/crates/turbopack-node/src/worker_pool/web_worker.rs
+  s_15cd6b5c48b741::t_cbac56437fe051 171,175-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1d13e33631b79578026296a56b2e8321b2183649",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+Cargo.lock
+  s_15cd6b5c48b741::t_2caa74de2289ad 9448
+turbopack/crates/turbo-tasks-fs/Cargo.toml
+  s_15cd6b5c48b741::t_bab2abcf99da10 64
+turbopack/crates/turbo-tasks-fs/src/completion_with_timestamps.rs
+  s_15cd6b5c48b741::t_c5481334222861 162-174
+turbopack/crates/turbo-tasks-fs/src/disk.rs
+  s_15cd6b5c48b741::t_2bca4dfa59d3de 54,1128-1133,1822,1832
+turbopack/crates/turbo-tasks-fs/src/lib.rs
+  s_15cd6b5c48b741::t_894cbd67e4f243 60-61
+turbopack/crates/turbopack-node/src/transforms/webpack.rs
+  s_15cd6b5c48b741::t_4eb353a92588f1 25,30,1345,1506
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "639a5677345344f672d7801f333dbe65f90189aa",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}
