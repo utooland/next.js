@@ -669,11 +669,22 @@ impl TaskStorage {
 // TaskStorage helper methods
 // =============================================================================
 
-impl TaskStorage {
-    /// Hydrating an unordered map can change its iteration order. Only decode
-    /// a rewritten metadata record when it could be a permutation of the old one.
-    #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
-    pub(crate) fn same_encoded_meta(a: &[u8], b: &[u8]) -> bool {
+/// Session-dependent tasks can rebalance the aggregation tree when a snapshot is
+/// restored. The aggregation numbers and the two directions of that index are
+/// derived from the task graph. A new layout alone need not trigger an export.
+#[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+#[derive(Default)]
+pub(crate) struct AggregationChanges {
+    ranked: AutoSet<TaskId, 4>,
+    endpoints: AutoSet<TaskId, 4>,
+    require_rank: AutoSet<TaskId, 4>,
+}
+
+#[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+impl AggregationChanges {
+    /// Also recognizes reordered maps. Decode only records with different bytes,
+    /// and fail closed for undecodable or partially consumed records.
+    pub(crate) fn requires_export(&mut self, id: TaskId, old: &[u8], new: &[u8]) -> bool {
         fn decode(bytes: &[u8]) -> Option<TaskStorage> {
             use bincode::de::Decoder;
 
@@ -683,11 +694,84 @@ impl TaskStorage {
             decoder.reader().buffer.is_empty().then_some(task)
         }
 
-        a == b
-            || (a.len() == b.len()
-                && decode(a)
-                    .zip(decode(b))
-                    .is_some_and(|(a, b)| a.same_decoded_meta(&b)))
+        let Some((mut a, mut b)) = decode(old).zip(decode(new)) else {
+            return true;
+        };
+        let rank_changed = a.take_aggregation_number() != b.take_aggregation_number();
+        let upper = (a.take_upper(), b.take_upper());
+        let followers = (a.take_followers(), b.take_followers());
+        if !a.same_decoded_meta(&b) {
+            return true;
+        }
+        if rank_changed {
+            self.ranked.insert(id);
+        }
+        self.observe_edges(id, rank_changed, upper.0, upper.1);
+        self.observe_edges(
+            id,
+            rank_changed,
+            followers.0.unwrap_or_default(),
+            followers.1.unwrap_or_default(),
+        );
+        false
+    }
+
+    fn observe_edges<V: Eq, const I: usize>(
+        &mut self,
+        id: TaskId,
+        rank_changed: bool,
+        old: CounterMap<TaskId, V, I>,
+        new: CounterMap<TaskId, V, I>,
+    ) {
+        if old == new {
+            return;
+        }
+        self.endpoints.insert(id);
+        for (neighbor, _) in old.iter().chain(new.iter()) {
+            if old.get(neighbor) == new.get(neighbor) {
+                continue;
+            }
+            self.endpoints.insert(*neighbor);
+            if !rank_changed {
+                // This end did not move. The other end must have moved in the
+                // same snapshot, possibly in a different shard or visited later.
+                self.require_rank.insert(*neighbor);
+            }
+        }
+    }
+
+    /// Keep isolated counter or number changes observable.
+    pub(crate) fn has_unpaired_changes(&self) -> bool {
+        self.ranked.iter().any(|id| !self.endpoints.contains(id))
+            || self.require_rank.iter().any(|id| !self.ranked.contains(id))
+    }
+}
+
+impl TaskStorage {
+    #[cfg(test)]
+    pub(crate) fn test_aggregation_meta(
+        rank: u32,
+        upper: &[(u32, u32)],
+        followers: &[(u32, i32)],
+    ) -> Vec<u8> {
+        let mut task = Self::new();
+        task.set_aggregation_number(AggregationNumber {
+            base: rank,
+            distance: 0,
+            effective: rank,
+        });
+        for &(id, count) in upper {
+            task.upper_mut()
+                .insert(TaskId::try_from(id).unwrap(), count);
+        }
+        for &(id, count) in followers {
+            task.followers_mut()
+                .insert(TaskId::try_from(id).unwrap(), count);
+        }
+        let mut bytes = turbo_bincode::TurboBincodeBuffer::new();
+        task.encode_meta(&mut turbo_bincode::new_turbo_bincode_encoder(&mut bytes))
+            .unwrap();
+        bytes.to_vec()
     }
 
     /// Find a lazy field by predicate (immutable).
@@ -1504,14 +1588,19 @@ mod tests {
         let first = meta(&[(1, 1), (2, 1)], 3);
         let reordered = meta(&[(2, 1), (1, 1)], 3);
         assert_ne!(first, reordered);
-        assert!(TaskStorage::same_encoded_meta(&first, &reordered));
+        let same = |other: &[u8]| {
+            let mut changes = AggregationChanges::default();
+            !changes.requires_export(TaskId::new(4).unwrap(), &first, other)
+                && !changes.has_unpaired_changes()
+        };
+        assert!(same(&reordered));
         for other in [
             meta(&[(1, 2), (2, 1)], 3),
             meta(&[(1, 1), (2, 1)], 4),
             meta(&[(1, 1), (3, 1)], 3),
         ] {
             assert_eq!(first.len(), other.len());
-            assert!(!TaskStorage::same_encoded_meta(&first, &other));
+            assert!(!same(&other));
         }
     }
 
