@@ -390,7 +390,10 @@ impl Storage {
         let map_capacity: usize = if small_preallocation {
             1024
         } else {
-            1024 * 1024
+            // DashMap rounds each shard separately. At hashbrown's 7/8 load
+            // factor, requesting 2^20 entries would round up to 2^21 buckets.
+            // Keep the shard count and let full shards grow independently.
+            7 * 1024 * 1024 / 8
         };
 
         let map = FxDashMap::with_capacity_and_hasher_and_shard_amount(
@@ -1321,6 +1324,18 @@ mod tests {
     fn non_transient_task(id: u32) -> TaskId {
         // TRANSIENT_TASK_BIT is 0x2000_0000; any id without that bit is non-transient.
         TaskId::new(id).expect("id must be non-zero")
+    }
+
+    #[test]
+    fn initial_task_table_fits_its_bucket_budget() {
+        let storage = Storage::new(StorageOptions {
+            shard_amount: 4096,
+            small_preallocation: false,
+        });
+        // Check the usable capacity after rounding by both DashMap and hashbrown.
+        // A power-of-two request per shard used to allocate twice the bucket budget.
+        let capacity = storage.map.capacity();
+        assert!((896 * 1024..=1024 * 1024).contains(&capacity), "{capacity}");
     }
 
     #[test]
