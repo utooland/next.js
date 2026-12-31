@@ -1,0 +1,39 @@
+turbopack/crates/turbo-tasks-backend/src/backend/storage_schema.rs
+  s_6b917a29e6694c::t_5abad3dc9aa17b 678-680,687,701-705,707-708,715-717,719,723-727,729-736,739,741-742,1589-1590
+  s_6b917a29e6694c::t_15f29ee3bf8c91 710,712,714
+  s_6b917a29e6694c::t_493aa3b86cb320 747-770
+  s_6b917a29e6694c::t_010f715c9f87a4 672-677,681-686,697-699,737-738,740,743-745,1587-1588,1591-1592,1599
+  s_6b917a29e6694c::t_c4111fe02900aa 700,706,709,711,718,720-722,728
+  s_6b917a29e6694c::t_7dc1b27cb6f53e 713
+  s_6b917a29e6694c::t_17adda356dc015 746
+turbopack/crates/turbo-tasks-backend/src/wasm_backing_storage.rs
+  s_6b917a29e6694c::t_e83d1f18fa810f 588-594
+  s_6b917a29e6694c::t_493aa3b86cb320 551-587,595-600
+  s_6b917a29e6694c::t_010f715c9f87a4 29-30,32,87,90-96,98,192,214,265
+  s_6b917a29e6694c::t_5abad3dc9aa17b 207
+  s_6b917a29e6694c::t_b5affb9b2d8131 31,206,208,550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6467a43018b9d3795241d27c540aabfe50bac596",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_010f715c9f87a4": 6,
+    "t_15f29ee3bf8c91": 6,
+    "t_493aa3b86cb320": 6,
+    "t_5abad3dc9aa17b": 6,
+    "t_c4111fe02900aa": 6,
+    "t_e83d1f18fa810f": 6
+  }
+}
