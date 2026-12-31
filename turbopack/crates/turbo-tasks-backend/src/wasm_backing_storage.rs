@@ -26,7 +26,10 @@ use {
 };
 
 use crate::{
-    backend::{TtlCounter, storage_schema::TaskStorage},
+    backend::{
+        TtlCounter,
+        storage_schema::{AggregationChanges, TaskStorage},
+    },
     backing_storage::{SnapshotItem, SnapshotMeta},
 };
 
@@ -81,16 +84,18 @@ fn put_if_changed(
     items: &mut FxHashMap<u32, Vec<u8>>,
     id: u32,
     bytes: Box<[u8]>,
-    same: impl FnOnce(&[u8], &[u8]) -> bool,
+    requires_export: impl FnOnce(&[u8], &[u8]) -> bool,
 ) -> bool {
     let entry = items.entry(id);
-    if let Entry::Occupied(existing) = &entry
-        && same(existing.get(), &bytes)
-    {
-        return false;
-    }
+    let export = match &entry {
+        Entry::Occupied(existing) if existing.get().as_slice() == &*bytes => return false,
+        Entry::Occupied(existing) => requires_export(existing.get(), &bytes),
+        Entry::Vacant(_) => true,
+    };
+    // Keep the entire live index coherent for eviction, partial writes and the
+    // next real export, even when the previous on-disk graph is still valid.
     entry.insert_entry(bytes.into_vec());
-    true
+    export
 }
 
 struct WasmSnapshotStore {
@@ -184,6 +189,7 @@ impl WasmSnapshotStore {
         let mut task_cache_items = 0usize;
         let mut max_new_task_id = 0u32;
         let mut mutated = false;
+        let mut aggregation = AggregationChanges::default();
 
         for shard in snapshots {
             for item in shard {
@@ -197,18 +203,15 @@ impl WasmSnapshotStore {
                     } => {
                         let id = *task_id;
                         if let Some(meta) = meta
-                            && put_if_changed(
-                                &mut state.task_meta,
-                                id,
-                                meta,
-                                TaskStorage::same_encoded_meta,
-                            )
+                            && put_if_changed(&mut state.task_meta, id, meta, |old, new| {
+                                mutated || aggregation.requires_export(task_id, old, new)
+                            })
                         {
                             meta_items += 1;
                             mutated = true;
                         }
                         if let Some(data) = data
-                            && put_if_changed(&mut state.task_data, id, data, <[u8]>::eq)
+                            && put_if_changed(&mut state.task_data, id, data, |_, _| true)
                         {
                             data_items += 1;
                             mutated = true;
@@ -259,6 +262,7 @@ impl WasmSnapshotStore {
             mutated = true;
         }
 
+        mutated |= aggregation.has_unpaired_changes();
         if mutated {
             self.dirty_since_export.store(true, Ordering::Release);
         }
@@ -540,6 +544,57 @@ mod tests {
             assert!(!restored.has_unexported_changes());
             restored.save_snapshot(None, vec![vec![edit()]]).unwrap();
             assert!(!restored.has_unexported_changes());
+        }
+    }
+
+    #[test]
+    fn rebalancing_on_reload_updates_the_live_index_without_forcing_an_export() {
+        let meta = TaskStorage::test_aggregation_meta;
+        let leaf = meta(16, &[(1, 1), (2, 1)], &[]);
+        let parent = meta(18, &[(1, 1)], &[]);
+        let raised = meta(19, &[(1, 2)], &[]);
+        let follower = meta(18, &[(1, 1)], &[(3, 1)]);
+        let pair = |leaf: &[u8], parent: &[u8], data: u8| {
+            vec![
+                vec![make_put(2, [2; 8], parent.to_vec(), vec![2])],
+                vec![make_put(3, [3; 8], leaf.to_vec(), vec![data])],
+            ]
+        };
+        let store = WasmSnapshotStore::new(WasmSnapshotState::default());
+        store.save_snapshot(None, pair(&leaf, &parent, 3)).unwrap();
+        let original = store.export_bytes().unwrap().unwrap();
+        let restored = WasmSnapshotStore::from_bytes(&original).unwrap();
+        let (_, changed) = restored
+            .save_snapshot(None, pair(&raised, &follower, 3))
+            .unwrap();
+        assert!(!changed);
+        assert!(!restored.has_unexported_changes());
+        assert_eq!(restored.state.read().task_meta[&2], follower);
+        assert_eq!(restored.state.read().task_meta[&3], raised);
+
+        // A later data-only write must export the whole rebalanced index.
+        let mut edit = make_put(3, [3; 8], vec![], vec![4]);
+        if let SnapshotItem::Put { meta, .. } = &mut edit {
+            *meta = None;
+        }
+        assert!(restored.save_snapshot(None, vec![vec![edit]]).unwrap().1);
+        let bytes = restored.export_bytes().unwrap().unwrap();
+        let updated = WasmSnapshotStore::from_bytes(&bytes).unwrap();
+        let state = updated.state.read();
+        assert_eq!(state.task_meta[&2], follower);
+        assert_eq!(state.task_meta[&3], raised);
+        assert_eq!(state.task_data[&3], vec![4]);
+
+        // A different edge (4) cannot be explained by changing the rank of 3.
+        let unrelated = meta(18, &[(1, 1)], &[(3, 1), (4, 1)]);
+        for items in [
+            pair(&leaf, &follower, 3),
+            pair(&raised, &unrelated, 3),
+            pair(&raised, &follower, 4),
+        ] {
+            let restored = WasmSnapshotStore::from_bytes(&original).unwrap();
+            assert!(restored.save_snapshot(None, items).unwrap().1);
+            assert!(restored.has_unexported_changes());
         }
     }
 
