@@ -676,8 +676,8 @@ impl TaskStorage {
 #[derive(Default)]
 pub(crate) struct AggregationChanges {
     ranked: AutoSet<TaskId, 4>,
-    neighbors: AutoSet<TaskId, 4>,
-    changed_edges: bool,
+    endpoints: AutoSet<TaskId, 4>,
+    require_rank: AutoSet<TaskId, 4>,
 }
 
 #[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
@@ -706,8 +706,9 @@ impl AggregationChanges {
         if rank_changed {
             self.ranked.insert(id);
         }
-        self.observe_edges(rank_changed, upper.0, upper.1);
+        self.observe_edges(id, rank_changed, upper.0, upper.1);
         self.observe_edges(
+            id,
             rank_changed,
             followers.0.unwrap_or_default(),
             followers.1.unwrap_or_default(),
@@ -717,6 +718,7 @@ impl AggregationChanges {
 
     fn observe_edges<V: Eq, const I: usize>(
         &mut self,
+        id: TaskId,
         rank_changed: bool,
         old: CounterMap<TaskId, V, I>,
         new: CounterMap<TaskId, V, I>,
@@ -724,22 +726,24 @@ impl AggregationChanges {
         if old == new {
             return;
         }
-        self.changed_edges = true;
-        if !rank_changed {
-            // This end did not move. The other end must have moved in the
-            // same snapshot, possibly in a different shard or visited later.
-            for (id, _) in old.iter().chain(new.iter()) {
-                if old.get(id) != new.get(id) {
-                    self.neighbors.insert(*id);
-                }
+        self.endpoints.insert(id);
+        for (neighbor, _) in old.iter().chain(new.iter()) {
+            if old.get(neighbor) == new.get(neighbor) {
+                continue;
+            }
+            self.endpoints.insert(*neighbor);
+            if !rank_changed {
+                // This end did not move. The other end must have moved in the
+                // same snapshot, possibly in a different shard or visited later.
+                self.require_rank.insert(*neighbor);
             }
         }
     }
 
     /// Keep isolated counter or number changes observable.
     pub(crate) fn has_unpaired_changes(&self) -> bool {
-        (!self.ranked.is_empty() && !self.changed_edges)
-            || self.neighbors.iter().any(|id| !self.ranked.contains(id))
+        self.ranked.iter().any(|id| !self.endpoints.contains(id))
+            || self.require_rank.iter().any(|id| !self.ranked.contains(id))
     }
 }
 

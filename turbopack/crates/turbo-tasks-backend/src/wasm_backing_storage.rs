@@ -596,6 +596,18 @@ mod tests {
             assert!(restored.save_snapshot(None, items).unwrap().1);
             assert!(restored.has_unexported_changes());
         }
+
+        // A separate rebalanced pair must not mask a rank-only change on 4.
+        let isolated = |rank| make_put(4, [4; 8], meta(rank, &[], &[]), vec![4]);
+        let restored = WasmSnapshotStore::from_bytes(&original).unwrap();
+        restored
+            .save_snapshot(None, vec![vec![isolated(20)]])
+            .unwrap();
+        restored.export_bytes().unwrap().unwrap();
+        let mut items = pair(&raised, &follower, 3);
+        items.push(vec![isolated(21)]);
+        assert!(restored.save_snapshot(None, items).unwrap().1);
+        assert!(restored.has_unexported_changes());
     }
 
     #[test]
