@@ -25,7 +25,13 @@ pub enum Compression {
 thread_local! {
     /// Reuse lz4_flex's large hash table across independent blocks. Starting large improves
     /// compression speed and produces faster-to-decode streams for typical persistence blocks.
+    #[cfg(not(target_vendor = "apple"))]
     static LZ4_COMPRESS_TABLE: RefCell<CompressTable> = RefCell::new(CompressTable::large());
+
+    // Darwin TLS can under-align the 64-byte-aligned CompressTable. Keep just a
+    // pointer in TLS and allocate the aligned table once per thread.
+    #[cfg(target_vendor = "apple")]
+    static LZ4_COMPRESS_TABLE: RefCell<Box<CompressTable>> = RefCell::new(Box::new(CompressTable::large()));
 
     /// Zstd decompression contexts are reusable and relatively expensive to create. Keep one per
     /// worker thread to avoid allocation on every block read without a global lock.
