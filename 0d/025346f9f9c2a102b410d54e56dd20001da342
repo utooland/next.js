@@ -1,0 +1,31 @@
+turbopack/crates/turbo-persistence/src/compression.rs
+  s_6b917a29e6694c::t_f14e119f40910e 28,31-34
+  s_1b07bb1e8f695d::t_0b935a78bd0194 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0d025346f9f9c2a102b410d54e56dd20001da342",
+  "prompts": {},
+  "sessions": {
+    "s_1b07bb1e8f695d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cfc6-8cab-7892-b107-f92f097f85f0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f14e119f40910e": 11
+  }
+}
